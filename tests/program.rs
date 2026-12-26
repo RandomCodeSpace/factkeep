@@ -157,7 +157,15 @@ fn the_page_shows_the_memory_and_cannot_change_it() {
         assert_eq!(status, 200, "{text}");
         serde_json::from_str::<Value>(&text).unwrap()
     };
-    assert!(get("").1.contains("page.js"));
+    let page = get("").1;
+    assert!(page.contains("page.js"));
+    // All files that the page and the app on a phone need are there.
+    let manifest: Value = serde_json::from_str(&get("manifest.webmanifest").1).unwrap();
+    let icons = manifest["icons"].as_array().unwrap().iter().map(|icon| icon["src"].as_str().unwrap());
+    let links = page.split("href=\"").skip(1).map(|rest| rest.split('"').next().unwrap());
+    for file in icons.chain(links) {
+        assert_eq!(agent.get(format!("{}/{file}", s.server.page)).call().unwrap().status().as_u16(), 200, "{file}");
+    }
 
     let facts = data("facts");
     assert_eq!((&facts[0]["name"], &facts[0]["rev"]), (&json!("ui/look"), &json!(2)));
