@@ -108,7 +108,7 @@ try { project = localStorage.project || ''; } catch { /* The page then starts wi
 
 const short = name => name.slice(name.indexOf('/') + 1);
 const harness = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity' };
-const RETIRED = '~retired';
+const RETIRED = '~retired', OTHER = '~other';
 const date = (d, options) => new Date(d + 'T00:00Z').toLocaleDateString('en-GB', { timeZone: 'UTC', ...options });
 const dated = d => date(d, { day: 'numeric', month: 'long', ...(d.slice(0, 4) != today().slice(0, 4) && { year: 'numeric' }) });
 const today = () => new Date().toISOString().slice(0, 10);
@@ -118,19 +118,31 @@ const cell = (value, chosen, inside, more = '') =>
   `<button class="cell" data-value="${E(value)}" aria-pressed="${value === chosen && !words}" ${more}>${inside}</button>`;
 const dots = n => n > 6 ? `<span class="many">${n}</span>` : `<span class="dots">${'<i></i>'.repeat(n)}</span>`;
 
-function topics() {
+/* The facts by topic, or first by project, because all topics of all projects are too many. */
+function grouped() {
   const groups = new Map();
   for (const f of mine(facts)) {
-    const name = f.retired ? RETIRED : f.name.split('/')[0];
-    groups.set(name, (groups.get(name) || 0) + 1);
+    const name = f.retired ? RETIRED : project ? f.name.split('/')[0] : f.project;
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(f);
   }
-  const retired = groups.get(RETIRED);
-  groups.delete(RETIRED);
-  const all = [...groups].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
-  return cell('', topic, '<b>all</b>')
-    + all.map(([name, n]) => cell(name, topic, `<b title="${E(name)}">${E(name)}</b>${dots(n)}`)).join('')
-    + (retired ? cell(RETIRED, topic, `<b>retired</b>${dots(retired)}`) : '');
+  // Many topics with only one fact make a long list, so they go into one group.
+  const single = [...groups].filter(([name, all]) => name != RETIRED && all.length == 1);
+  if (project && groups.size > 12 && single.length > 1) {
+    single.forEach(([name]) => groups.delete(name));
+    if (groups.size > groups.has(RETIRED)) groups.set(OTHER, single.map(([, all]) => all[0]));
+  }
+  return groups;
 }
+
+function topics() {
+  const groups = grouped(), last = name => name == OTHER ? 1 : name == RETIRED ? 2 : 0;
+  const all = [...groups].map(([name, list]) => [name, list.length]).sort((a, b) => last(a[0]) - last(b[0]) || b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+  return (project ? '<div class="month up"><button class="round key" aria-label="All projects"><svg viewBox="0 0 20 20"><path d="m12 5-5 5 5 5"/></svg></button><span>All projects</span></div>' : '')
+    + cell('', topic, '<b>all</b>')
+    + all.map(([name, n]) => cell(name, topic, `<b title="${E(label(name))}">${E(project ? label(name) : short(label(name)))}</b>${project ? dots(n) : `<span class="many">${n}</span>`}`)).join('');
+}
+const label = name => name.replace('~', '');
 
 function byDay() {
   const sums = new Map();
@@ -228,7 +240,7 @@ function drawWell(fade) {
   const well = $('.well'), inside = view == 'facts' ? topics() : view == 'use' ? columns() : day && calendar(byDay());
   projects();
   well.hidden = !inside;
-  well.className = 'well ' + { facts: 'topics', sessions: 'days', use: 'calls' }[view];
+  well.className = 'well ' + { facts: project ? 'topics' : 'topics wide', sessions: 'days', use: 'calls' }[view];
   well.innerHTML = '<i class="tile"></i>' + inside;
   const top = Math.max(1, ...[...$$('.bar-of')].map(b => +b.dataset.n));
   $$('.bar-of').forEach(b => { b.style.height = b.dataset.n / top * 46 + 'px'; });
@@ -278,8 +290,9 @@ const sorted = all => oldest ? [...all].sort((a, b) => a.checked < b.checked ? -
 const where = () => project ? 'this project' : 'the memory';
 
 function showFacts() {
-  const all = mine(facts).filter(f => topic == RETIRED ? f.retired : !f.retired && (!topic || f.name.split('/')[0] == topic));
-  head(all.length, topic == RETIRED ? 'retired' : E(topic) || (all.length == 1 ? 'fact' : 'facts'));
+  // A link can contain a topic that is now in the group "other".
+  const all = topic && grouped().get(topic) || mine(facts).filter(f => !f.retired && (!topic || f.name.split('/')[0] == topic));
+  head(all.length, E(label(topic)) || (all.length == 1 ? 'fact' : 'facts'));
   fill(all.length ? sorted(all).map(f => factCard(f)).join('') : `<p class="note">There are no facts in ${where()} yet. Agents save them when they make a decision.</p>`);
 }
 
@@ -455,10 +468,14 @@ $('.well').onclick = e => {
     if (last) { clear(); visit('sessions/' + last, !open); } else drawWell(true);
     const next = $(`[data-step="${step.dataset.step}"]`);
     (next.disabled ? $('[data-step]:not([disabled])') : next)?.focus({ preventScroll: true });
+  } else if (e.target.closest('.up')) {
+    clear();
+    choose('');
   } else if (b && !b.disabled) {
     clear();
     const value = b.dataset.value;
-    visit(view == 'facts' ? 'facts/' + value : view == 'use' ? (value == callDay ? 'use' : 'use/' + value) : 'sessions/' + value, true);
+    if (view == 'facts' && !project && value && value != RETIRED) choose(value);
+    else visit(view == 'facts' ? 'facts/' + value : view == 'use' ? (value == callDay ? 'use' : 'use/' + value) : 'sessions/' + value, true);
   }
 };
 $('.oldest').onclick = e => {
@@ -467,12 +484,13 @@ $('.oldest').onclick = e => {
   vary(e.currentTarget, '--p', oldest ? 1 : 0, 120);
   words ? findFacts() : showFacts();
 };
-$('.project select').onchange = e => {
-  project = e.target.value;
+function choose(name) {
+  project = name;
   try { localStorage.project = project; } catch { /* The choice then stays only for this visit. */ }
   topic = '';
   if (open || view == 'facts') visit(view == 'facts' ? 'facts/' : 'sessions/' + day, true); else draw();
-};
+}
+$('.project select').onchange = e => choose(e.target.value);
 let typed;
 const search = () => {
   clearTimeout(typed);
