@@ -3,44 +3,47 @@ const $ = s => document.querySelector(s), $$ = s => document.querySelectorAll(s)
 const E = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const count = (n, one, more = one + 's') => `${n.toLocaleString('en')} ${n == 1 ? one : more}`;
 
-/* Movement. One clock moves everything, 30 steps each second, and it stops when nothing moves. */
+/* Movement. One clock moves everything at the rate of the screen, and it stops when nothing moves.
+   Fallbacks for a slow computer: 30 steps each second (rate 1), then no movement and shadows without blur (rate 2). */
 const STEP = 1000 / 30, live = new Map(), calm = matchMedia('(prefers-reduced-motion: reduce)');
-let clock = 0, last = 0, steps = 0, late = 0, simple = false;
+let rate = 0, moving = false, timer = 0, last = 0, steps = 0, late = 0;
+const frame = () => requestAnimationFrame(tick);
 
 function tick() {
   const now = performance.now();
   steps++;
-  if (now - last > 2 * STEP) late++;
+  if (now - last > (rate ? 2 * STEP : 25)) late++;
   last = now;
   for (const [key, a] of live) {
     const part = Math.min(1, (now - a.start) / a.ms);
     a.draw(1 - (1 - part) ** 3);
     if (part == 1 && live.get(key) == a) { live.delete(key); a.done?.(); }
   }
-  if (live.size) return;
-  clearInterval(clock);
-  clock = 0;
+  if (live.size) { if (!rate) frame(); return; }
+  clearInterval(timer);
+  moving = false;
   if (steps < 20) return;
-  if (late / steps > 1 / 3) simplify();
+  if (late / steps > 1 / 3) slower(rate + 1);
   steps = late = 0;
 }
 
-/* The fallback for a slow computer: no movement, and shadows without blur. It stays on until the tab is closed. */
-function simplify() {
-  simple = true;
-  document.documentElement.classList.add('simple');
-  try { sessionStorage.simple = 1; } catch { /* The fallback also works without storage. */ }
+/* A fallback stays on until the tab is closed. */
+function slower(to) {
+  rate = to;
+  document.documentElement.classList.toggle('simple', rate > 1);
+  try { sessionStorage.rate = rate; } catch { /* The fallback also works without storage. */ }
 }
-try { if (sessionStorage.simple) simplify(); } catch { /* as above */ }
+try { slower(+sessionStorage.rate || 0); } catch { /* as above */ }
 
 function go(key, ms, draw, done) {
-  if (calm.matches || simple || !ms) { live.delete(key); draw(1); done?.(); return; }
+  if (calm.matches || rate > 1 || !ms) { live.delete(key); draw(1); done?.(); return; }
   const now = performance.now();
-  live.set(key, { start: now - STEP, ms, draw, done });
-  if (clock) return;
+  live.set(key, { start: now - (rate && STEP), ms, draw, done });
+  if (moving) return;
+  moving = true;
   last = now;
-  clock = setInterval(() => requestAnimationFrame(tick), STEP);
-  requestAnimationFrame(tick);
+  if (rate) timer = setInterval(frame, STEP);
+  frame();
 }
 
 /* Moves a CSS variable of one element. */

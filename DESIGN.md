@@ -78,8 +78,8 @@ The page shows the user what is in the memory: the facts and their changes, the 
 - It is read-only. It opens the database with a separate read-only connection, so a slow request does not stop the agents. Its requests do not count as use.
 - It is three small files and one font in the program. There is no build step and no JavaScript library.
 - Old sessions can contain any text. The page never runs it, and the browser may load files only from the same address.
-- It must work on a computer without a GPU and through a remote desktop. One clock moves everything, 30 steps each second, and it stops when nothing moves. CSS transitions run at the full screen rate, so the page does not use them.
-- If more than one third of the steps come late, the page stops all movement and draws shadows without blur, until the tab is closed.
+- It must work on a computer without a GPU and through a remote desktop. One clock moves everything at the rate of the screen, and it stops when nothing moves. The page does not use CSS transitions, because a script cannot measure or slow them.
+- There are two fallbacks. If more than one third of the steps come more than 25 ms after the step before, the page changes to 30 steps each second. If a third of these are also late, it stops all movement and draws shadows without blur. A fallback stays on until the tab is closed.
 - It has two color sets, one for light mode and one for dark mode.
 
 ## Structure
@@ -163,12 +163,14 @@ One server with 8 virtual CPUs and 69,000 old messages. The search and hook time
 
 Chrome without a GPU, 1440 × 900, with a processor that is made slower.
 
-| Processor | Middle time between two steps | Simple mode |
+The screen rate was 60 steps each second.
+
+| Processor | Middle time between two steps | Fallback at the end |
 |---|---:|---|
-| Normal | 33 ms | Off |
-| 4 times slower | 33 ms | Off |
-| 8 times slower | 35 ms | Off |
-| 20 times slower | 136 ms | On |
+| Normal | 17 ms | None |
+| 4 times slower | 17 ms | None |
+| 8 times slower | 17 ms | None |
+| 20 times slower | 127 ms at 30 steps | No movement |
 
 The server answers each request of the page in 50 ms or less with 82,000 old messages.
 

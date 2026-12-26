@@ -13,7 +13,7 @@
     --key: #f3dfcf; --keyink: #4a151b; --dot: #f0a58c; --keydot: #a83a30;
   }
 }
-/* For a computer that cannot hold 30 steps each second: the same shapes without blur. */
+/* The last fallback for a slow computer: the same shapes without blur. */
 :root.simple {
   --raised: -2px -2px 0 var(--hi), 2px 3px 0 var(--lo);
   --low: -1px -1px 0 var(--hi), 2px 2px 0 var(--lo);
