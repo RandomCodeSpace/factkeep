@@ -4,7 +4,7 @@ After=network.target
 
 [Service]
 User=factkeep
-ExecStart=/usr/local/bin/factkeep serve --data /var/lib/factkeep
+ExecStart=/usr/local/bin/factkeep serve --data /var/lib/factkeep --page 127.0.0.1:8378
 Restart=on-failure
 StateDirectory=factkeep
 StateDirectoryMode=0700

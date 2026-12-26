@@ -2,6 +2,7 @@ mod api;
 mod client;
 mod import;
 mod keys;
+mod page;
 mod redact;
 mod server;
 mod store;
@@ -28,6 +29,9 @@ enum Cmd {
         data: PathBuf,
         #[arg(long, default_value = "127.0.0.1:8377")]
         listen: SocketAddr,
+        /// Also show the memory as a read-only web page at this address. It has no login
+        #[arg(long)]
+        page: Option<SocketAddr>,
     },
     /// Manage access keys on the server
     Key {
@@ -76,11 +80,11 @@ enum KeyCmd {
 
 fn main() -> Result<()> {
     match Cli::parse().command {
-        Cmd::Serve { data, listen } => tokio::runtime::Builder::new_multi_thread()
+        Cmd::Serve { data, listen, page } => tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
             .build()?
-            .block_on(server::serve(&data, listen)),
+            .block_on(server::serve(&data, listen, page)),
         Cmd::Key { data, command } => {
             let keys = keys::Keys(data.join("keys"));
             match command {
