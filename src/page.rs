@@ -23,11 +23,13 @@ use tokio::task::spawn_blocking;
 /// The page has its own connection, so that a slow request does not stop the agents.
 type Db = Arc<Mutex<Connection>>;
 
-const FILES: [(&str, &str, &[u8]); 5] = [
+const FILES: [(&str, &str, &[u8]); 7] = [
     ("/", "text/html; charset=utf-8", include_bytes!("../page/index.html")),
     ("/page.css", "text/css; charset=utf-8", include_bytes!("../page/page.css")),
     ("/page.js", "text/javascript; charset=utf-8", include_bytes!("../page/page.js")),
     ("/icon.svg", "image/svg+xml", include_bytes!("../page/icon.svg")),
+    ("/icon.png", "image/png", include_bytes!("../page/icon.png")),
+    ("/manifest.webmanifest", "application/manifest+json", include_bytes!("../page/manifest.webmanifest")),
     ("/jost.woff2", "font/woff2", include_bytes!("../page/jost.woff2")),
 ];
 

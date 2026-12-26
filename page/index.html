@@ -8,6 +8,8 @@
 <meta name="robots" content="noindex, nofollow">
 <title>factkeep</title>
 <link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
 <link rel="stylesheet" href="page.css">
 <script src="page.js" defer></script>
 <main>
@@ -19,6 +21,9 @@
         <button data-view="sessions">Sessions</button>
         <button data-view="use">Use</button>
       </nav>
+      <button class="round key refresh" aria-label="Refresh" title="Refresh">
+        <svg viewBox="0 0 20 20"><path d="M16 10a6 6 0 1 1-1.9-4.4M16 3v3.4h-3.4"/></svg>
+      </button>
     </div>
     <div class="well"></div>
     <div class="sum" aria-live="polite"></div>

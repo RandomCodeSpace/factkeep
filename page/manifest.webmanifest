@@ -1,0 +1,13 @@
+{
+  "name": "factkeep",
+  "short_name": "factkeep",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#dcab34",
+  "theme_color": "#dcab34",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "icon.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

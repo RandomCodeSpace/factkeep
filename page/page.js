@@ -97,6 +97,8 @@ const appear = el => go(el, 170, e => { el.style.opacity = e.toFixed(2); });
 const minutes = -new Date().getTimezoneOffset();
 async function get(name, ask = {}) {
   const answer = await fetch(`data/${name}?${new URLSearchParams({ minutes, ...ask })}`);
+  // The sign-in ended. The new page starts it again.
+  if (answer.status == 401 && stamp) location.reload();
   if (!answer.ok) throw new Error(await answer.text());
   return answer.json();
 }
@@ -231,7 +233,6 @@ function drawWell(fade) {
   boxes.tile = null;
   mark(0);
   $('.names [aria-pressed=true]')?.scrollIntoView({ block: 'nearest' });
-  stick();
   if (fade) appear(well);
 }
 
@@ -246,14 +247,17 @@ function fill(html, name = '') {
   goal = -1;
   appear(list);
 }
+function failed(e) {
+  console.error(e);
+  fill('<p class="note">The server did not give an answer. <button data-act="reload">Load the page again</button></p>');
+}
 async function wait(name, ask, show) {
   const mine = ++turn;
   try {
     const answer = await get(name, ask);
     if (mine == turn) show(answer);
   } catch (e) {
-    console.error(e);
-    if (mine == turn) fill('<p class="note">The server did not give an answer. <button data-act="reload">Load the page again</button></p>');
+    if (mine == turn) failed(e);
   }
 }
 
@@ -410,7 +414,7 @@ function showSession() {
       ${messages[0].id > s.first ? '<button class="plain" data-act="earlier">Show earlier messages</button>' : ''}${messages.map(message).join('')}
       ${messages.at(-1).id < s.last ? '<button class="plain" data-act="later">Show more messages</button>' : ''}`, 'reading');
     list.session = s;
-    scrollTo(0, Math.max(0, list.offsetTop - 14 - (wide.matches ? list.offsetTop : 0)));
+    scrollTo(0, wide.matches ? 0 : list.offsetTop - $('.bar').offsetHeight - 10);
     end.disconnect();
     const more = $('[data-act=later]');
     if (more) end.observe(more);
@@ -601,15 +605,9 @@ for (const type of ['pointerup', 'pointercancel']) addEventListener(type, () => 
 addEventListener('pointerover', e => { if (e.pointerType == 'mouse') vary(button(e), '--h', 1, 100); });
 addEventListener('pointerout', e => vary(button(e), '--h', 0, 170));
 
-/* A card that is higher than the window stops when its lower edge is visible. */
-function stick() {
-  const card = $('.card'), edge = parseFloat(getComputedStyle($('main')).paddingTop);
-  document.documentElement.style.setProperty('--stick', Math.min(edge, innerHeight - card.offsetHeight - edge) + 'px');
-}
 new ResizeObserver(() => { if (shown) press(0); }).observe($('.views'));
-new ResizeObserver(() => { stick(); if (shown) mark(0); }).observe($('.well'));
+new ResizeObserver(() => { if (shown) mark(0); }).observe($('.well'));
 new ResizeObserver(() => { if (list.matches('.panels') && columnsNow() != columnsShown) words ? findFacts() : showFacts(); }).observe(list);
-addEventListener('resize', stick);
 
 async function load() {
   const [f, d, c] = await Promise.all([get('facts'), get('days'), get('use')]);
@@ -620,13 +618,25 @@ async function load() {
   stamp++;
   return true;
 }
-load().then(() => document.fonts.load('300 96px Jost')).catch(e => { if (!stamp) throw e; }).then(() => {
+function start() {
   // The first entry must also name its project, so that the back button comes back to it.
   if (!location.hash) history.replaceState(null, '', '#facts/' + project);
   route();
-}, e => {
-  console.error(e);
-  fill('<p class="note">The server did not give an answer. <button data-act="reload">Load the page again</button></p>');
-});
+}
+load().then(() => document.fonts.load('300 96px Jost')).catch(e => { if (!stamp) throw e; }).then(start, failed);
+let busy = false;
+$('.refresh').onclick = async e => {
+  if (busy) return;
+  busy = true;
+  const arrow = e.currentTarget.firstElementChild;
+  const turn = () => go(arrow, 600, e => { arrow.style.rotate = e * 360 + 'deg'; }, () => { if (busy) setTimeout(turn, 60); });
+  turn();
+  try {
+    const fresh = await load();
+    // The messages of an open session do not change, so the reader keeps the place.
+    if (!list.matches('.reading')) start(); else if (fresh) drawWell();
+  } catch (e) { failed(e); }
+  busy = false;
+};
 /* Shows new facts when the reader comes back to the page. */
 addEventListener('visibilitychange', () => { if (!document.hidden && stamp && !open) load().then(fresh => { if (fresh) draw(0); }, console.error); });
