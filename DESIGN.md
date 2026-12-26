@@ -154,7 +154,7 @@ An agent made 25 facts for one active project from its old sessions. Then we use
 | Two shared words | 74% | not measured |
 | Score, limit 2.75 | 9% | 14 of 20 |
 
-With two shared words, many facts did not relate to the prompt. The limit was selected with 20 other prompts, where the score found 18 correct facts. One person wrote all known prompts, so other prompts can give a different result.
+With two shared words, many facts did not relate to the prompt. The limit was selected with 20 other prompts, where the score found 18 correct facts. Agents wrote all known prompts, so prompts from the user can give a different result.
 
 Different facts shared 36% of their words or less. Five facts with the same meaning but different words shared 53% or more. This is the reason for the limit of 40%.
 
