@@ -46,8 +46,7 @@ jobs:
         include:
           - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, name: linux_amd64 }
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, name: linux_arm64 }
-          - { os: macos-latest, target: aarch64-apple-darwin, name: macos_arm64 }
-          - { os: macos-latest, target: x86_64-apple-darwin, name: macos_amd64 }
+          - { os: macos-latest, target: aarch64-apple-darwin, name: macos }
           - { os: windows-latest, target: x86_64-pc-windows-msvc, name: windows_amd64 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -68,8 +67,14 @@ jobs:
       - run: sudo apt-get install -y musl-tools
         if: runner.os == 'Linux'
       - run: cargo test --release --locked --target "$TARGET"
-        if: matrix.target != 'x86_64-apple-darwin' # The runner has a different processor.
       - run: cargo build --release --locked --target "$TARGET"
+      - name: Make one program for both kinds of Mac
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add x86_64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+          lipo -create -output both "target/$TARGET/release/factkeep" target/x86_64-apple-darwin/release/factkeep
+          mv both "target/$TARGET/release/factkeep"
       - name: Pack
         run: |
           mkdir factkeep
