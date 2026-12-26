@@ -9,7 +9,7 @@ use crate::{
 use anyhow::{Context, Result};
 use axum::{
     Extension, Router,
-    body::Bytes,
+    body::{Bytes, to_bytes},
     extract::{DefaultBodyLimit, Path as UrlPath, Request, State},
     http::{StatusCode, header::AUTHORIZATION, request::Parts},
     middleware::{Next, from_fn_with_state},
@@ -25,8 +25,8 @@ use rmcp::{
     transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager},
 };
 use serde::Serialize;
-use std::{net::SocketAddr, path::Path, sync::Arc};
-use tokio::{net::TcpListener, task::spawn_blocking};
+use std::{net::SocketAddr, path::Path, sync::Arc, time::Duration};
+use tokio::{net::TcpListener, task::spawn_blocking, time::timeout};
 
 /// The same tools run in the server, or on a client that sends the calls to the server.
 #[derive(Clone)]
@@ -113,7 +113,11 @@ async fn auth(State(app): State<Arc<App>>, mut request: Request, next: Next) -> 
             eprintln!("keys: {e:#}");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
-        _ => StatusCode::UNAUTHORIZED.into_response(),
+        _ => {
+            // If the server closes the connection while the client still sends, the client can lose the answer.
+            let _ = timeout(Duration::from_secs(2), to_bytes(request.into_body(), 64 << 10)).await;
+            StatusCode::UNAUTHORIZED.into_response()
+        }
     }
 }
 

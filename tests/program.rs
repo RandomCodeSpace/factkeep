@@ -126,6 +126,24 @@ fn a_request_needs_a_valid_key() {
 }
 
 #[test]
+fn a_refused_client_can_send_its_body_late() {
+    let s = Setup::new();
+    let address = s.server.url.strip_prefix("http://").unwrap();
+    for _ in 0..5 {
+        let mut socket = std::net::TcpStream::connect(address).unwrap();
+        let body = [b'x'; 5000];
+        write!(socket, "POST /v1/status HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n\r\n", body.len() * 2).unwrap();
+        for _ in 0..2 {
+            std::thread::sleep(Duration::from_millis(20));
+            socket.write_all(&body).expect("the server closed the connection too early");
+        }
+        let mut answer = String::new();
+        BufReader::new(socket).read_line(&mut answer).expect("the client must get the answer");
+        assert!(answer.contains("401"), "{answer}");
+    }
+}
+
+#[test]
 fn a_key_for_one_project_opens_only_that_project() {
     let s = Setup::new();
     s.ok("put", fact("a", "Alpha rule", 0));
