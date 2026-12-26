@@ -1,4 +1,5 @@
-//! Reads old Claude Code and Codex sessions one line at a time and sends only the conversation text.
+//! Reads old agent sessions and sends only the conversation text. Claude Code and Codex files are read one line at a
+//! time. OpenCode and T3 Code keep their messages in a SQLite database.
 
 use crate::{
     api::{Import, Message},
@@ -8,11 +9,13 @@ use crate::{
 use anyhow::{Context, Result, bail};
 use memchr::memmem;
 use regex::Regex;
+use rusqlite::{Connection, OpenFlags};
 use serde::Deserialize;
 use std::{
     borrow::Cow,
-    collections::HashMap,
+    collections::{HashMap, HashSet, hash_map::DefaultHasher},
     fs::{self, File},
+    hash::{Hash, Hasher},
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
     sync::{
@@ -36,6 +39,12 @@ pub struct Options {
     /// Default: ~/.codex
     #[arg(long)]
     codex: Option<PathBuf>,
+    /// Default: ~/.local/share/opencode/opencode.db
+    #[arg(long)]
+    opencode: Option<PathBuf>,
+    /// Default: ~/.t3/userdata/statev2.sqlite
+    #[arg(long)]
+    t3: Option<PathBuf>,
     /// Files to read at the same time
     #[arg(long, default_value_t = 4)]
     threads: usize,
@@ -113,6 +122,8 @@ const INJECTED: &[&str] = &[
     "<task-notification",
     "<turn_aborted",
     "<user_instructions",
+    "Background command \"",
+    "Background task completed",
     "[Request interrupted",
     "Caveat: The messages below",
 ];
@@ -228,8 +239,118 @@ fn first_folder(path: &Path) -> Option<(String, Option<String>)> {
     None
 }
 
+/// The queries for the databases: the table that must exist, and a query for harness, folder, session, role, author,
+/// time and text. A program can have an old and a new form of the same data.
+const OPENCODE: &[(&str, &str)] = &[
+    (
+        "part",
+        "select 'opencode', s.directory, s.id, json_extract(m.data, '$.role'), iif(s.parent_id is null, 'user', 'agent'),
+           strftime('%Y-%m-%dT%H:%M:%fZ', p.time_created / 1000.0, 'unixepoch'), json_extract(p.data, '$.text')
+         from part p join message m on m.id = p.message_id join session s on s.id = p.session_id
+         where json_extract(p.data, '$.type') = 'text' and json_extract(p.data, '$.synthetic') is null
+         order by s.time_created, s.id, p.time_created, p.id",
+    ),
+    (
+        "session_message",
+        "select 'opencode', s.directory, s.id, m.type, iif(s.parent_id is null, 'user', 'agent'),
+           strftime('%Y-%m-%dT%H:%M:%fZ', m.time_created / 1000.0, 'unixepoch'),
+           iif(m.type = 'user', json_extract(m.data, '$.text'), (select group_concat(json_extract(value, '$.text'), char(10))
+             from json_each(m.data, '$.content') where json_extract(value, '$.type') = 'text'))
+         from session_message m join session_v2 s on s.id = m.session_id
+         where m.type in ('user', 'assistant') order by s.time_created, s.id, m.seq",
+    ),
+];
+const T3: &[(&str, &str)] = &[(
+    "orchestration_v2_projection_messages",
+    "select t.default_provider, p.workspace_root, t.thread_id, m.role, json_extract(m.payload_json, '$.createdBy'),
+       m.created_at, json_extract(m.payload_json, '$.text')
+     from orchestration_v2_projection_messages m join orchestration_v2_projection_threads t on t.thread_id = m.thread_id
+     left join projection_projects p on p.project_id = t.project_id
+     where not m.streaming order by t.created_at, t.thread_id, m.created_at, m.rowid",
+)];
+
+/// The messages that this run read. T3 Code keeps a copy of most messages of the other programs, with a time that
+/// differs by some seconds, and sometimes with other words before a prompt.
+#[derive(Default)]
+struct Known(HashMap<u64, Vec<i64>>);
+
+impl Known {
+    const END: usize = 100;
+
+    /// The end of a text, and if it is long enough to be the same message at any time.
+    fn end(text: &str) -> (u64, bool) {
+        let mut hash = DefaultHasher::new();
+        let mut length = 0;
+        for c in text.chars().rev().filter(|c| c.is_alphanumeric()).take(Self::END) {
+            c.hash(&mut hash);
+            length += 1;
+        }
+        (hash.finish(), length == Self::END)
+    }
+
+    /// Returns false if the message is a copy.
+    fn add(&mut self, at: &str, text: &str) -> bool {
+        let ((end, long), at) = (Self::end(text), seconds(at));
+        let times = self.0.entry(end).or_default();
+        let new = !times.iter().any(|time| long || (time - at).abs() < 600);
+        times.push(at);
+        new
+    }
+}
+
+/// The seconds of a time such as `2026-01-31T10:20:30Z`, from a fixed start.
+fn seconds(at: &str) -> i64 {
+    let n = |from: usize, to: usize| at.get(from..to).and_then(|part| part.parse::<i64>().ok()).unwrap_or(0);
+    // The year starts in March, so that a leap day is its last day.
+    let (year, month) = if n(5, 7) < 3 { (n(0, 4) - 1, n(5, 7) + 9) } else { (n(0, 4), n(5, 7) - 3) };
+    let days = year * 365 + year / 4 - year / 100 + year / 400 + (month * 153 + 2) / 5 + n(8, 10);
+    ((days * 24 + n(11, 13)) * 60 + n(14, 16)) * 60 + n(17, 19)
+}
+
+/// Reads the messages of one database that the other sources do not have.
+fn read_database(
+    path: &Path,
+    queries: &[(&str, &str)],
+    projects: &mut Projects,
+    known: &mut Known,
+    counts: &Counts,
+) -> Result<Vec<Message>> {
+    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    db.busy_timeout(Duration::from_secs(5))?;
+    let (mut out, mut folders) = (vec![], HashSet::new());
+    for (table, query) in queries {
+        if !db.query_row("select exists(select 1 from sqlite_master where name = ?1)", [table], |r| r.get(0))? {
+            continue;
+        }
+        let mut statement = db.prepare(query)?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let field = |i| Ok::<_, rusqlite::Error>(row.get::<_, Option<String>>(i)?.unwrap_or_default());
+            let (harness, folder, role, author, at) = (field(0)?, field(1)?, field(3)?, field(4)?, field(5)?);
+            let harness = if harness.starts_with("codex") { "codex" } else { harness.trim_end_matches("Agent") };
+            // A prompt that one agent wrote for a different agent.
+            let role = if role == "user" && author == "agent" { "agent" } else { &role };
+            let text = Content::Text(field(6)?).text();
+            if text.is_empty() {
+                continue;
+            }
+            if !known.add(&at, &text) {
+                counts.copies.fetch_add(1, Relaxed);
+                continue;
+            }
+            if !folders.contains(&folder) {
+                projects.learn(&folder, None);
+                folders.insert(folder.clone());
+            }
+            out.push(counts.message(projects, harness, &folder, &field(2)?, role, &at, &text));
+        }
+    }
+    Ok(out)
+}
+
 #[derive(Default)]
 struct Counts {
+    copies: AtomicUsize,
     files: AtomicUsize,
     bytes: AtomicUsize,
     messages: AtomicUsize,
@@ -238,6 +359,36 @@ struct Counts {
     new: AtomicUsize,
     bad_lines: AtomicUsize,
     bad_files: AtomicUsize,
+}
+
+impl Counts {
+    /// Removes the secrets of a message and counts it.
+    #[allow(clippy::too_many_arguments)]
+    fn message(
+        &self,
+        projects: &Projects,
+        harness: &str,
+        folder: &str,
+        session: &str,
+        role: &str,
+        at: &str,
+        text: &str,
+    ) -> Message {
+        let clean = redact::redact(text);
+        if clean != text {
+            self.redacted.fetch_add(1, Relaxed);
+        }
+        self.messages.fetch_add(1, Relaxed);
+        self.text.fetch_add(clean.len(), Relaxed);
+        Message {
+            project: projects.get(folder),
+            harness: harness.into(),
+            session: session.into(),
+            role: role.into(),
+            at: at.into(),
+            text: clean.into_owned(),
+        }
+    }
 }
 
 fn read_file(
@@ -287,20 +438,8 @@ fn read_file(
         if text.is_empty() {
             continue;
         }
-        let clean = redact::redact(&text);
-        if matches!(clean, Cow::Owned(_)) && clean != text {
-            counts.redacted.fetch_add(1, Relaxed);
-        }
-        counts.messages.fetch_add(1, Relaxed);
-        counts.text.fetch_add(clean.len(), Relaxed);
-        send(Message {
-            project: projects.get(&folder),
-            harness: if harness == Harness::Claude { "claude" } else { "codex" }.into(),
-            session: session.into(),
-            role: role.into(),
-            at: parsed.timestamp.unwrap_or_default().into(),
-            text: clean.into_owned(),
-        })?;
+        let harness = if harness == Harness::Claude { "claude" } else { "codex" };
+        send(counts.message(projects, harness, &folder, session, &role, &parsed.timestamp.unwrap_or_default(), &text))?;
     }
 }
 
@@ -333,7 +472,11 @@ pub fn run(options: &Options) -> Result<()> {
     for folder in ["sessions", "archived_sessions"] {
         files(&codex.join(folder), Harness::Codex, &mut all);
     }
-    if all.is_empty() {
+    let opencode = options.opencode.clone().unwrap_or_else(|| home.join(".local/share/opencode/opencode.db"));
+    let t3 = options.t3.clone().unwrap_or_else(|| home.join(".t3/userdata/statev2.sqlite"));
+    // T3 Code is last, because it has copies of the messages of all others.
+    let databases: Vec<_> = [(opencode, OPENCODE), (t3, T3)].into_iter().filter(|(path, _)| path.is_file()).collect();
+    if all.is_empty() && databases.is_empty() {
         bail!("there are no sessions in {} or {}", claude.display(), codex.display());
     }
     let client = if options.dry_run { None } else { Some(Client::new(Duration::from_secs(60))?) };
@@ -346,6 +489,7 @@ pub fn run(options: &Options) -> Result<()> {
     }
 
     let (counts, next, failed) = (Counts::default(), AtomicUsize::new(0), Mutex::new(None));
+    let known = Mutex::new(Known::default());
     thread::scope(|scope| {
         for _ in 0..options.threads.clamp(1, 16) {
             scope.spawn(|| {
@@ -353,6 +497,7 @@ pub fn run(options: &Options) -> Result<()> {
                 while let Some((harness, path)) = all.get(next.fetch_add(1, Relaxed)) {
                     let mut lost = None;
                     let result = read_file(*harness, path, &projects, &counts, &mut |message| {
+                        known.lock().unwrap_or_else(|e| e.into_inner()).add(&message.at, &message.text);
                         let Some(client) = &client else { return Ok(()) };
                         size += message.text.len() + 200;
                         batch.push(message);
@@ -383,21 +528,51 @@ pub fn run(options: &Options) -> Result<()> {
         }
     });
 
+    let (mut known, mut failed) =
+        (known.into_inner().unwrap_or_else(|e| e.into_inner()), failed.into_inner().unwrap_or_else(|e| e.into_inner()));
+    for (path, queries) in databases {
+        if failed.is_some() {
+            break;
+        }
+        let messages = match read_database(&path, queries, &mut projects, &mut known, &counts) {
+            Ok(messages) => messages,
+            Err(e) => {
+                eprintln!("cannot read {}: {e:#}", path.display());
+                counts.bad_files.fetch_add(1, Relaxed);
+                continue;
+            }
+        };
+        println!("{} new messages in {}", messages.len(), path.display());
+        counts.files.fetch_add(1, Relaxed);
+        let Some(client) = &client else { continue };
+        let (mut batch, mut size) = (Vec::new(), 0);
+        for message in messages {
+            size += message.text.len() + 200;
+            batch.push(message);
+            if size >= BATCH_BYTES {
+                size = 0;
+                failed = failed.or(upload(client, &mut batch, &counts).err().map(|e| format!("{e:#}")));
+            }
+        }
+        failed = failed.or(upload(client, &mut batch, &counts).err().map(|e| format!("{e:#}")));
+    }
+
     let n = |count: &AtomicUsize| count.load(Relaxed);
     println!(
-        "{} files, {:.1} GB, {} messages, {:.1} MB of text, {} with secrets replaced, {} new on the server, {:.1} s",
+        "{} files, {:.1} GB, {} messages, {:.1} MB of text, {} with secrets replaced, {} copies left out, {} new on the server, {:.1} s",
         n(&counts.files),
         n(&counts.bytes) as f64 / 1e9,
         n(&counts.messages),
         n(&counts.text) as f64 / 1e6,
         n(&counts.redacted),
+        n(&counts.copies),
         n(&counts.new),
         start.elapsed().as_secs_f64()
     );
     if n(&counts.bad_lines) + n(&counts.bad_files) > 0 {
         println!("skipped: {} damaged lines, {} damaged files", n(&counts.bad_lines), n(&counts.bad_files));
     }
-    match failed.into_inner().unwrap_or_else(|e| e.into_inner()) {
+    match failed {
         Some(e) => bail!("the import stopped: {e}. Run it again to continue"),
         None => Ok(()),
     }
@@ -449,5 +624,76 @@ mod tests {
         );
         let seen: Vec<_> = codex.iter().map(|m| (m.project.as_str(), m.session.as_str(), m.text.as_str())).collect();
         assert_eq!(seen, [("me/app", "s1", "Fix the message"), ("me/app", "s1", "Fixed")]);
+    }
+
+    #[test]
+    fn reads_databases_and_leaves_out_copies() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.db");
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                r#"
+create table session(id, directory, parent_id, time_created);
+create table message(id, data);
+create table part(id, message_id, session_id, time_created, data);
+insert into session values('o1', '/gone/app', null, 1), ('o2', '/gone/app', 'o1', 2);
+insert into message values('m1', '{"role":"user"}'), ('m2', '{"role":"assistant"}'), ('m3', '{"role":"user"}');
+insert into part values
+  ('p1', 'm1', 'o1', 1767225600000, '{"type":"text","text":"Select a color"}'),
+  ('p2', 'm1', 'o1', 1767225600001, '{"type":"text","synthetic":true,"text":"file content"}'),
+  ('p3', 'm2', 'o1', 1767225601000, '{"type":"reasoning","text":"hm"}'),
+  ('p4', 'm2', 'o1', 1767225602000, '{"type":"text","text":"Yellow"}'),
+  ('p5', 'm3', 'o2', 1767225603000, '{"type":"text","text":"Check the color"}');
+create table projection_projects(project_id, workspace_root);
+create table orchestration_v2_projection_threads(thread_id, project_id, default_provider, created_at);
+create table orchestration_v2_projection_messages(thread_id, role, streaming, created_at, payload_json);
+insert into projection_projects values('p', '/gone/app');
+insert into orchestration_v2_projection_threads values('t1', 'p', 'claudeAgent', '1');
+insert into orchestration_v2_projection_messages values
+  ('t1', 'user', 0, '2026-01-01T00:00:09.000Z', '{"createdBy":"user","text":"Yellow"}'),
+  ('t1', 'user', 0, '2026-01-01T03:00:00.000Z', '{"createdBy":"user","text":"Yellow"}'),
+  ('t1', 'user', 0, '2026-01-01T03:00:01.000Z', '{"createdBy":"agent","text":"Background command \"x\" ended"}'),
+  ('t1', 'user', 0, '2026-01-01T03:00:02.000Z', '{"createdBy":"agent","text":"Do this task"}'),
+  ('t1', 'assistant', 1, '2026-01-01T03:00:03.000Z', '{"createdBy":"agent","text":"Not comple"}');
+"#,
+            )
+            .unwrap();
+        let (mut projects, mut known, counts) = (Projects::default(), Known::default(), Counts::default());
+        projects.learn("/gone/a", Some("https://github.com/Me/App.git"));
+        let mut read = |queries| -> Vec<_> {
+            let all = read_database(&path, queries, &mut projects, &mut known, &counts).unwrap();
+            assert!(all.iter().all(|m| m.project == "me/app"));
+            all.into_iter().map(|m| (m.harness, m.session, m.role, m.at, m.text)).collect()
+        };
+        let row = |harness: &str, session: &str, role: &str, at: &str, text: &str| {
+            (harness.to_owned(), session.to_owned(), role.to_owned(), format!("2026-01-01T{at}Z"), text.to_owned())
+        };
+        assert_eq!(
+            read(OPENCODE),
+            [
+                row("opencode", "o1", "user", "00:00:00.000", "Select a color"),
+                row("opencode", "o1", "assistant", "00:00:02.000", "Yellow"),
+                row("opencode", "o2", "agent", "00:00:03.000", "Check the color"),
+            ]
+        );
+        assert_eq!(
+            read(T3),
+            [row("claude", "t1", "user", "03:00:00.000", "Yellow"), row("claude", "t1", "agent", "03:00:02.000", "Do this task"),]
+        );
+        assert_eq!(counts.copies.load(Relaxed), 1);
+    }
+
+    #[test]
+    fn finds_copies_by_time_or_by_a_long_end() {
+        let mut known = Known::default();
+        let long = "A long answer with many words. ".repeat(6);
+        assert!(known.add("2026-02-28T23:59:50Z", "Go"));
+        assert!(!known.add("2026-03-01T00:00:10.123Z", "Go!"));
+        assert!(known.add("2026-03-01T01:00:00Z", "Go"));
+        assert!(known.add("2026-01-01T00:00:00Z", &long));
+        assert!(!known.add("2026-09-01T00:00:00Z", &format!("[T3 Code: from an agent]\n{long}")));
+        assert_eq!(seconds("2028-03-01T00:00:00Z") - seconds("2028-02-28T00:00:00Z"), 2 * 86400);
+        assert_eq!(seconds("2027-01-01T00:00:01Z") - seconds("2026-12-31T23:59:59Z"), 2);
     }
 }

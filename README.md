@@ -9,7 +9,7 @@ A shared memory for AI coding agents. Each agent can read and write the same fac
 - One small Rust server stores short facts in one SQLite file.
 - Agents connect through MCP over HTTPS, or through a local MCP command that forwards the calls.
 - Optional hooks give matching facts to Claude Code and Codex automatically.
-- Old Claude Code and Codex sessions can be imported one time and searched.
+- Old sessions of Claude Code, Codex, OpenCode and T3 Code can be imported one time and searched.
 - The server uses no LLM and no embeddings. The agent decides what to save, what to search for and what a fact means.
 - An agent cannot silently replace a fact that changed after it read that fact.
 - One command writes a complete backup file. You can copy that file to a cloud drive and restore it on a different system.

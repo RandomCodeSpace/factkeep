@@ -17,7 +17,7 @@ This document records the design, the measurements and the items that are not pr
 | Web page | One read-only page for the user, on its own local port. It has no login, so the reverse proxy must ask for one. |
 | Local program | The factkeep program is installed on each machine. It runs the hooks and the import. |
 | Facts | Agents update, combine and retire facts. The server helps them find facts that need attention. |
-| History | Old sessions are imported one time as read-only text. Claude Code and Codex are first. |
+| History | Old sessions are imported one time as read-only text. Claude Code, Codex, OpenCode and T3 Code are included. |
 | Backup | Encrypted before upload, for example with `rclone crypt`. The user keeps the passwords in a password manager. |
 
 ### Facts
@@ -40,7 +40,8 @@ This document records the design, the measurements and the items that are not pr
 
 Old agent sessions are imported one time. They go into the same SQLite file, but in a separate table from the facts.
 
-- `factkeep import` runs on each machine. It reads the session files one line at a time, so memory use stays low.
+- `factkeep import` runs on each machine. It reads the files of Claude Code and Codex one line at a time, so memory use stays low. It reads the databases of OpenCode and T3 Code without a change to them.
+- T3 Code keeps a copy of most messages of the other programs, and also messages of files that do not exist now. The import leaves out a copy: a text with the same last 100 letters and digits, or a shorter text that is the same within 10 minutes. So the times can differ, and T3 Code can put its own words before a prompt.
 - It keeps only the text that the user and the agent wrote. It ignores tool output, reasoning and internal records.
 - It replaces text that looks like a key or a password before it sends anything. A pattern check does not find every secret.
 - It skips messages that the server already has. You can stop it and start it again.
@@ -136,7 +137,7 @@ The components are the official Rust MCP SDK (`rmcp`), Tokio, Axum and `rusqlite
 - MCP and hooks in the other harnesses
 - The value of facts that an agent makes from history. A trial of two weeks, with MCP only, counts reads and writes with `factkeep status`.
 
-Later: hooks and imports for the other harnesses.
+Later: hooks for the other harnesses, and imports if they contain useful sessions.
 
 ## Main risk
 
