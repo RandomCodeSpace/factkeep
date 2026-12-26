@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the factkeep backup each day
+
+[Timer]
+OnCalendar=*-*-* 02:30:00 UTC
+RandomizedDelaySec=15m
+Persistent=yes
+
+[Install]
+WantedBy=timers.target

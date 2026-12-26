@@ -1,0 +1,31 @@
+[package]
+name = "factkeep"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "A shared memory for AI coding agents"
+repository = "https://github.com/RandomCodeSpace/factkeep"
+publish = false
+
+[dependencies]
+anyhow = "1"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+clap = { version = "4", features = ["derive"] }
+getrandom = "0.4"
+memchr = "2"
+regex = "1"
+rmcp = { version = "3.17", default-features = false, features = ["macros", "server", "transport-io", "transport-streamable-http-server"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "time"] }
+ureq = { version = "3", features = ["json"] }
+zstd = { version = "0.14", default-features = false }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+strip = true
+lto = "thin"
