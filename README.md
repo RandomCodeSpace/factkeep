@@ -19,3 +19,7 @@ A shared memory for AI coding agents. Each agent can read and write the same fac
 - Background summaries
 - Knowledge graphs
 - Synchronization between databases
+
+## License
+
+[MIT](LICENSE)
