@@ -107,7 +107,7 @@ let view = 'facts', topic = '', day = '', callDay = '', open = 0, month = '', wo
 try { project = localStorage.project || ''; } catch { /* The page then starts with all projects. */ }
 
 const short = name => name.slice(name.indexOf('/') + 1);
-const harness = { claude: 'Claude Code', codex: 'Codex' };
+const harness = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity' };
 const RETIRED = '~retired';
 const date = (d, options) => new Date(d + 'T00:00Z').toLocaleDateString('en-GB', { timeZone: 'UTC', ...options });
 const dated = d => date(d, { day: 'numeric', month: 'long', ...(d.slice(0, 4) != today().slice(0, 4) && { year: 'numeric' }) });
