@@ -14,6 +14,7 @@ This document records the design, the measurements and the items that are not pr
 | Keys | One key for each machine. Each key can read and write all projects. The server stores only key hashes. |
 | Project | Each call gives a `project` value from the Git remote, for example `owner/repo`. If the project is unknown, the server says so and returns the known names. |
 | Agent interface | Agents use MCP only, over HTTPS or through the local command `factkeep mcp`. The local command keeps the key out of harness settings. Hooks and the import use a small HTTP interface. Key management and backup are local commands on the server. |
+| Web page | One read-only page for the user, on its own local port. It has no login, so the reverse proxy must ask for one. |
 | Local program | The factkeep program is installed on each machine. It runs the hooks and the import. |
 | Facts | Agents update, combine and retire facts. The server helps them find facts that need attention. |
 | History | Old sessions are imported one time as read-only text. Claude Code and Codex are first. |
@@ -69,6 +70,17 @@ A hook receives a folder path, not the Git remote. A small local command, `factk
 | Copilot CLI | Yes | No. It ignores the output. |
 
 This table comes from the documentation and, for OpenCode, from its plugin types. Only the Claude Code hooks have been tested in real sessions.
+
+### Web page
+
+The page shows the user what is in the memory: the facts and their changes, the old sessions by day, and how often agents use the memory.
+
+- It is read-only. It opens the database with a separate read-only connection, so a slow request does not stop the agents. Its requests do not count as use.
+- It is three small files and one font in the program. There is no build step and no JavaScript library.
+- Old sessions can contain any text. The page never runs it, and the browser may load files only from the same address.
+- It must work on a computer without a GPU and through a remote desktop. One clock moves everything at the rate of the screen, and it stops when nothing moves. The page does not use CSS transitions, because a script cannot measure or slow them.
+- There are two fallbacks. If more than one third of the steps come more than 25 ms after the step before, the page changes to 30 steps each second. If a third of these are also late, it stops all movement and draws shadows without blur. A fallback stays on until the tab is closed.
+- It has two color sets, one for light mode and one for dark mode.
 
 ## Structure
 
@@ -146,6 +158,21 @@ One server with 8 virtual CPUs and 69,000 old messages. The search and hook time
 | History search on the server | 4.8 ms |
 | Hook request on the server | 0.3 ms |
 | Complete hook on a different machine, with 15 ms network delay | 79 ms |
+
+### Web page
+
+Chrome without a GPU, 1440 × 900, with a processor that is made slower.
+
+The screen rate was 60 steps each second.
+
+| Processor | Middle time between two steps | Fallback at the end |
+|---|---:|---|
+| Normal | 17 ms | None |
+| 4 times slower | 17 ms | None |
+| 8 times slower | 17 ms | None |
+| 20 times slower | 127 ms at 30 steps | No movement |
+
+The server answers each request of the page in 50 ms or less with 82,000 old messages.
 
 ### Selection of facts for a prompt
 

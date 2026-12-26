@@ -54,6 +54,28 @@ factkeep.example.com {
 
 **Old sessions:** run `factkeep import --dry-run`, then `factkeep import`. The import replaces text that looks like a key or a password. This check does not find every secret.
 
+## Read the memory on a web page
+
+`factkeep serve --page 127.0.0.1:8378` also shows the memory as a web page: the facts with their changes, the old sessions by day, and how often agents use the memory. The page cannot change anything. `deploy/factkeep.service` turns it on.
+
+**The page has no login.** It shows all facts and old sessions, so put a login in front of it. For example, with a user name and a password in Caddy:
+
+```caddy
+factkeep.example.com {
+	@agents path /v1/* /mcp /healthz
+	handle @agents {
+		reverse_proxy 127.0.0.1:8377
+	}
+	handle {
+		encode zstd gzip
+		basic_auth {
+			NAME HASH_FROM_CADDY_HASH_PASSWORD
+		}
+		reverse_proxy 127.0.0.1:8378
+	}
+}
+```
+
 ## Back up and restore
 
 `factkeep backup --data /var/lib/factkeep FILE` writes one complete file while the server runs. The files `deploy/factkeep-backup.*` do this each day and upload the file with an encrypted `rclone` remote.

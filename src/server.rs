@@ -4,6 +4,7 @@ use crate::{
     api::{Find, Get, History, List, Put, Retire},
     client::Client,
     keys::{Caller, Keys},
+    page,
     store::{Refused, Store},
 };
 use anyhow::{Context, Result};
@@ -139,7 +140,7 @@ async fn call(
     }
 }
 
-pub async fn serve(data: &Path, listen: SocketAddr) -> Result<()> {
+pub async fn serve(data: &Path, listen: SocketAddr, page: Option<SocketAddr>) -> Result<()> {
     let store = Arc::new(Store::open(&data.join("factkeep.db"))?);
     let app = Arc::new(App { store: store.clone(), keys: Keys(data.join("keys")) });
     // Each request has a key, so the host check for keyless local servers is not necessary.
@@ -157,9 +158,15 @@ pub async fn serve(data: &Path, listen: SocketAddr) -> Result<()> {
         .layer(from_fn_with_state(app.clone(), auth))
         .route("/healthz", get(|| async { "ok" }))
         .with_state(app);
-    let socket = TcpListener::bind(listen).await.with_context(|| format!("cannot listen on {listen}"))?;
+    let bind = async |address| TcpListener::bind(address).await.with_context(|| format!("cannot listen on {address}"));
+    let socket = bind(listen).await?;
     println!("listening on {}", socket.local_addr()?);
-    axum::serve(socket, router).with_graceful_shutdown(stop()).await?;
+    let agents = axum::serve(socket, router).with_graceful_shutdown(stop());
+    let Some(address) = page else { return Ok(agents.await?) };
+    let socket = bind(address).await?;
+    println!("page on {}", socket.local_addr()?);
+    let page = axum::serve(socket, page::router(&data.join("factkeep.db"))?).with_graceful_shutdown(stop());
+    tokio::try_join!(agents, page)?;
     Ok(())
 }
 

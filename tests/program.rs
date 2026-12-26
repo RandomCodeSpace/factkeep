@@ -15,20 +15,23 @@ const BIN: &str = env!("CARGO_BIN_EXE_factkeep");
 struct Server {
     process: Child,
     url: String,
+    page: String,
 }
 
 impl Server {
     fn start(data: &Path) -> Self {
         let mut process = Command::new(BIN)
-            .args(["serve", "--listen", "127.0.0.1:0", "--data"])
+            .args(["serve", "--listen", "127.0.0.1:0", "--page", "127.0.0.1:0", "--data"])
             .arg(data)
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        let mut line = String::new();
-        BufReader::new(process.stdout.take().unwrap()).read_line(&mut line).unwrap();
-        let url = format!("http://{}", line.trim().strip_prefix("listening on ").expect("the server did not start"));
-        Self { process, url }
+        let mut lines = BufReader::new(process.stdout.take().unwrap()).lines();
+        let mut address = |start: &str| {
+            let line = lines.next().expect("the server did not start").unwrap();
+            format!("http://{}", line.strip_prefix(start).unwrap_or_else(|| panic!("{line}")))
+        };
+        Self { url: address("listening on "), page: address("page on "), process }
     }
 }
 
@@ -123,6 +126,73 @@ fn a_request_needs_a_valid_key() {
     assert!(!fs::read_to_string(s.data.path().join("keys")).unwrap().contains(&s.key), "the server must not store the key");
     ok(run(&["key", "--data", s.data.path().to_str().unwrap(), "revoke", "test"], s.home.path(), ""));
     assert_eq!(s.call("status", json!({})).0, 401);
+}
+
+#[test]
+fn the_page_shows_the_memory_and_cannot_change_it() {
+    let s = Setup::new();
+    s.ok("put", fact("ui/look", "The page is blue", 0));
+    s.ok("put", fact("ui/look", "The page is <b>yellow</b>", 1));
+    let message = |role: &str, at: &str, text: &str| json!({"project": "me/app", "harness": "codex", "session": "s1", "role": role, "at": at, "text": text});
+    let long = "word ".repeat(2000);
+    s.ok(
+        "import",
+        json!({"messages": [
+            message("assistant", "2026-03-01T22:59:00Z", "Hello"),
+            message("user", "2026-03-01T23:30:00Z", "Select a yellow telephone"),
+            message("assistant", "2026-03-01T23:31:00Z", &long),
+        ]}),
+    );
+    let used = s.ok("status", json!({}));
+
+    let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
+    let get = |path: &str| {
+        let mut answer = agent.get(format!("{}/{path}", s.server.page)).call().unwrap();
+        let policy = answer.headers()["content-security-policy"].to_str().unwrap().to_owned();
+        assert!(policy.starts_with("default-src 'self'"), "{policy}");
+        (answer.status().as_u16(), answer.body_mut().read_to_string().unwrap())
+    };
+    let data = |path: &str| {
+        let (status, text) = get(&format!("data/{path}"));
+        assert_eq!(status, 200, "{text}");
+        serde_json::from_str::<Value>(&text).unwrap()
+    };
+    assert!(get("").1.contains("page.js"));
+
+    let facts = data("facts");
+    assert_eq!((&facts[0]["name"], &facts[0]["rev"]), (&json!("ui/look"), &json!(2)));
+    let revisions = data("revisions?project=me/app&name=ui/look");
+    assert_eq!((&revisions[1]["text"], &revisions[1]["key"]), (&json!("The page is blue"), &json!("test")));
+
+    // One hour east of UTC, two of the messages are from the next day.
+    assert_eq!(
+        data("days?minutes=60"),
+        json!([
+            {"day": "2026-03-01", "project": "me/app", "messages": 1},
+            {"day": "2026-03-02", "project": "me/app", "messages": 2},
+        ])
+    );
+    let day = data("day?day=2026-03-02&minutes=60");
+    assert_eq!((&day[0]["messages"], &day[0]["text"]), (&json!(2), &json!("Select a yellow telephone")));
+
+    let part = data(&format!("session?id={}", day[0]["id"]));
+    assert_eq!((&part["session"]["messages"], part["messages"].as_array().unwrap().len()), (&json!(3), 2));
+    assert_eq!((&part["messages"][1]["cut"], &part["messages"][0]["cut"]), (&json!(1), &json!(0)));
+    assert_eq!(data(&format!("message?id={}", part["messages"][1]["id"]))[0]["text"], long);
+    let before = data(&format!("session?id={}&before=1", day[0]["id"]));
+    assert_eq!((before["messages"].as_array().unwrap().len(), &before["messages"][0]["text"]), (1, &json!("Hello")));
+
+    let found = data("search?q=telephone&project=me/app");
+    assert_eq!(found["hits"][0]["text"], "Select a yellow \u{1}telephone\u{2}");
+    assert_eq!(data("search?q=telephone+zebra")["all"], false);
+    assert_eq!(data("search?q=telephone&project=me/other")["hits"], json!([]));
+
+    assert_eq!(get("data/unknown").0, 422);
+    assert_eq!(get("data/session?id=999").0, 422);
+    assert_eq!(agent.post(format!("{}/data/facts", s.server.page)).send_empty().unwrap().status().as_u16(), 405);
+    assert_eq!(post(&format!("{}/v1/put", s.server.page), &s.key, &fact("x", "y", 0)).0, 404);
+    assert_eq!(agent.get(&s.server.url).call().unwrap().status().as_u16(), 401, "the agents' address has no page");
+    assert_eq!(s.ok("status", json!({})), used, "the page must not count as use");
 }
 
 #[test]

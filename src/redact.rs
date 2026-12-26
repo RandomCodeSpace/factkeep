@@ -10,9 +10,10 @@ static SECRET: LazyLock<Regex> = LazyLock::new(|| {
         r"|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{30,}|\bglpat-[A-Za-z0-9_-]{20,}",
         r"|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|\bAIza[0-9A-Za-z_-]{35}|\bya29\.[0-9A-Za-z_-]{20,}",
         r"|\bxox[abeoprs]-[0-9A-Za-z-]{10,}|\bnpm_[A-Za-z0-9]{30,}|\bhf_[A-Za-z0-9]{30,}|\bfk_[0-9a-f]{64}",
-        r"|\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",
+        // Signed and encrypted web tokens. Markdown can put a backslash before `_`.
+        r"|\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_\\-]*\.[A-Za-z0-9_\\.-]{10,}",
         // A label stays, and its value goes.
-        r#"|(?P<label>(?i:\bbearer\s+|://[^\s/:@]+:|(?:password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)["']?\s*[:=]\s*["']?))(?P<value>[^\s"'`<>@$(){}\[\],;]{12,})"#,
+        r#"|(?P<label>(?i:\bbearer\s+|://[^\s/:@]+:|(?:password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)["'`*]*\s*[:=][\s"'`*]*))(?P<value>[^\s"'`<>@$(){}\[\],;]{12,})"#,
     ))
     .expect("the secret pattern is valid")
 });
@@ -49,7 +50,10 @@ mod tests {
             (format!("use sk-ant-{} now", "a1".repeat(20)), "use [redacted] now"),
             (format!("ghp_{}", "a1B2".repeat(9)), "[redacted]"),
             ("password = hunter2hunter2".into(), "password = [redacted]"),
+            ("**Password:** `hunter2hunter2`".into(), "**Password:** `[redacted]`"),
             ("Authorization: Bearer abcdef0123456789".into(), "Authorization: Bearer [redacted]"),
+            (format!("token eyJhbGciOiJkaXIi.{0}.{0}\\_{0}.{0}, set up", "a1B2".repeat(5)), "token [redacted], set up"),
+            (format!("eyJhbGciOiJkaXIi..{0}.{0}.{0}", "a1B2".repeat(5)), "[redacted]"),
             ("postgres://app:s3cretvalue99@db/x".into(), "postgres://app:[redacted]@db/x"),
             ("-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----!".into(), "[redacted]!"),
         ] {

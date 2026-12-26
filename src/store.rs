@@ -88,7 +88,7 @@ struct Related {
 }
 
 /// Agents also send messages with the role "user" to other agents.
-const ROLE: &str = "case when m.role = 'user' and (m.text like '[T3 Code: the agent%' or m.text like 'Delegated task%'
+pub const ROLE: &str = "case when m.role = 'user' and (m.text like '[T3 Code: the agent%' or m.text like 'Delegated task%'
     or m.text like 'You are a subagent%' or m.text like 'Act as the % sub-agent%' or m.text like '[Workflow harness%'
     or m.text like 'This session is being continued%') then 'agent' else m.role end";
 
@@ -135,7 +135,7 @@ const COMMON: &str = " a about after again all also am an and any are as at be b
     too up us use very want was we were what when where which who why will with work would yes you your ";
 
 /// Unique words in lower case, without common words. A joined word such as `agent-mem` stays one phrase.
-fn words(text: &str) -> Vec<String> {
+pub fn words(text: &str) -> Vec<String> {
     let mut seen = HashSet::new();
     text.split(|c: char| !c.is_alphanumeric() && !"-_.".contains(c))
         .map(|w| w.trim_matches(['-', '_', '.']).to_lowercase())
@@ -146,7 +146,7 @@ fn words(text: &str) -> Vec<String> {
 }
 
 /// The words contain only letters, digits and `-_.`, so quotes are sufficient for FTS5.
-fn matcher(words: &[String], join: &str) -> String {
+pub fn matcher(words: &[String], join: &str) -> String {
     words.iter().map(|w| format!("\"{w}\"")).collect::<Vec<_>>().join(join)
 }
 
