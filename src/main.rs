@@ -12,9 +12,15 @@ use clap::{Parser, Subcommand};
 use client::Client;
 use std::{net::SocketAddr, path::PathBuf, time::Duration};
 
+/// The release workflow gives the version. Other builds have the version 0.0.0.
+pub const VERSION: &str = match option_env!("FACTKEEP_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 /// A shared memory for AI coding agents.
 #[derive(Parser)]
-#[command(version)]
+#[command(version = VERSION)]
 struct Cli {
     #[command(subcommand)]
     command: Cmd,

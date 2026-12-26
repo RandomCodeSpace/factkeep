@@ -8,13 +8,22 @@ A shared memory for AI coding agents. When one agent learns why something was de
 - **Visible:** a web page shows you what the agents saved and how often they use it.
 - **Easy to move:** one command writes a complete backup file.
 
+This is an early version, so its commands and tools can still change.
+
+## Install
+
+Download the file for your system from the [releases](https://github.com/RandomCodeSpace/factkeep/releases): Linux, macOS or Windows. Extract it, and put the program `factkeep` in a folder of your `PATH`.
+
+On a Mac, a file from a browser does not start, because it has no Apple signature. Run `xattr -d com.apple.quarantine factkeep` one time to permit it.
+
+To build the program yourself, use `cargo build --release`.
+
 ## Set up the server
 
-You need Rust, and a Linux server with systemd and an HTTPS reverse proxy.
+You need a Linux server with systemd and an HTTPS reverse proxy. Run these commands in the extracted folder:
 
 ```sh
-cargo build --release
-sudo install -m 755 target/release/factkeep /usr/local/bin/
+sudo install -m 755 factkeep /usr/local/bin/
 sudo useradd --system --home-dir /var/lib/factkeep --shell /usr/sbin/nologin factkeep
 sudo cp deploy/factkeep.service /etc/systemd/system/
 sudo systemctl enable --now factkeep
@@ -42,7 +51,7 @@ Agents need a key, and factkeep checks it. **The web page has no login of its ow
 
 ## Connect a machine
 
-Install the program on the machine, then:
+[Install](#install) the program on the machine, then:
 
 1. Run `factkeep init https://factkeep.example.com`. This makes a key and prints its hash. The key stays on the machine.
 2. On the server, run `sudo -u factkeep factkeep key --data /var/lib/factkeep add NAME HASH`. To permit only one project, add `--project owner/repo`.

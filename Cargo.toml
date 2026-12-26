@@ -1,6 +1,6 @@
 [package]
 name = "factkeep"
-version = "0.1.0"
+version = "0.0.0" # The release workflow gives the version of a release.
 edition = "2024"
 license = "MIT"
 description = "A shared memory for AI coding agents"

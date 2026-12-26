@@ -16,6 +16,7 @@ This document records the design, the measurements and the items that are not pr
 | Agent interface | Agents use MCP only, over HTTPS or through the local command `factkeep mcp`. The local command keeps the key out of harness settings. Hooks and the import use a small HTTP interface. Key management and backup are local commands on the server. |
 | Web page | One read-only page for the user, on its own local port. It has no login, so the reverse proxy must ask for one. |
 | Local program | The factkeep program is installed on each machine. It runs the hooks and the import. |
+| Releases | GitHub releases only, not crates.io. The workflow `release` starts by hand and asks for the kind: alpha, beta, patch, minor or major. The last tag gives the next version, so no file in the repository contains it. |
 | Facts | Agents update, combine and retire facts. The server helps them find facts that need attention. |
 | History | Old sessions are imported one time as read-only text. Claude Code, Codex, OpenCode and T3 Code are included. |
 | Backup | Encrypted before upload, for example with `rclone crypt`. The user keeps the passwords in a password manager. |
