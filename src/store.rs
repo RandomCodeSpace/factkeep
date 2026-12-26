@@ -691,7 +691,7 @@ impl Store {
 
     fn status(&self, caller: &Caller) -> Result<String> {
         let db = lock(&self.read);
-        let mut out = format!("factkeep {} with key {}\n", env!("CARGO_PKG_VERSION"), caller.name);
+        let mut out = format!("factkeep {} with key {}\n", crate::VERSION, caller.name);
         if caller.project.is_some() {
             return Ok(out);
         }
