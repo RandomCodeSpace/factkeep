@@ -51,6 +51,8 @@ main { display: grid; grid-template-columns: minmax(0, 1fr); gap: calc(var(--edg
 .key[disabled]::before { opacity: 0; }
 .round { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; }
 
+/* Before the data is there, an empty part must not show its shape. */
+.well:empty, .project:has(select:empty) { visibility: hidden; }
 .sum { position: relative; overflow: hidden; padding: 14px 10px 0; color: var(--soft); }
 .sum b { display: block; font-size: 18px; font-weight: 600; color: var(--ink); }
 .gone { position: absolute; inset: 14px 10px 0; }
