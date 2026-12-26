@@ -48,6 +48,8 @@ Old agent sessions are imported one time. They go into the same SQLite file, but
 
 ### Hooks
 
+**The trial starts with MCP only, and the hooks are off.** This shows how often agents use the memory without help. The program contains the hooks, so they can be turned on later.
+
 A hook reads the memory without a decision by the agent.
 
 - At the start of a session, the hook adds the fact names of the project, within a byte limit, and one line about `history`.
@@ -120,13 +122,13 @@ The components are the official Rust MCP SDK (`rmcp`), Tokio, Axum and `rusqlite
 
 - Hooks in Codex, because the user must trust them first
 - MCP and hooks in the other harnesses
-- The value of facts that an agent makes from history. A trial of two weeks counts reads, writes and hook results with `factkeep status`.
+- The value of facts that an agent makes from history. A trial of two weeks, with MCP only, counts reads and writes with `factkeep status`.
 
 Later: hooks and imports for the other harnesses.
 
 ## Main risk
 
-Agents can ignore the memory. Speed and storage do not correct that. Hooks decrease this risk for reading, but not for writing. The trial shows how often agents read, write and find a useful fact.
+Agents can ignore the memory. Speed and storage do not correct that. Hooks can decrease this risk for reading, but not for writing. The first trial does not use them. The trial shows how often agents read, write and find a useful fact.
 
 ## Evidence
 

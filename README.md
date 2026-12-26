@@ -8,7 +8,7 @@ A shared memory for AI coding agents. Each agent can read and write the same fac
 
 - One small Rust server stores short facts in one SQLite file.
 - Agents connect through MCP over HTTPS, or through a local MCP command that forwards the calls.
-- Hooks give matching facts to Claude Code and Codex automatically.
+- Optional hooks give matching facts to Claude Code and Codex automatically.
 - Old Claude Code and Codex sessions can be imported one time and searched.
 - The server uses no LLM and no embeddings. The agent decides what to save, what to search for and what a fact means.
 - An agent cannot silently replace a fact that changed after it read that fact.
@@ -41,7 +41,7 @@ factkeep.example.com {
 
 **MCP:** add the command `factkeep mcp` as an MCP server. For example, in Claude Code: `claude mcp add --scope user factkeep -- factkeep mcp`. An agent that cannot run a local command can use `https://factkeep.example.com/mcp` with the header `Authorization: Bearer KEY`.
 
-**Hooks:** run `factkeep hook` for the events `SessionStart` and `UserPromptSubmit`. Use this in `~/.claude/settings.json` for Claude Code, or in `~/.codex/hooks.json` for Codex. In Codex, use `/hooks` to trust the hooks.
+**Hooks (optional):** run `factkeep hook` for the events `SessionStart` and `UserPromptSubmit`. Use this in `~/.claude/settings.json` for Claude Code, or in `~/.codex/hooks.json` for Codex. In Codex, use `/hooks` to trust the hooks.
 
 ```json
 {
