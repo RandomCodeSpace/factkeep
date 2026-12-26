@@ -213,13 +213,13 @@ function mark(ms) {
 const key = () => [view, project, view == 'sessions' && month, stamp].join(' ');
 let shown = '';
 function draw(ms = 230) {
-  const from = shown.split(' ')[0], sums = view == 'sessions' && byDay();
+  const sums = view == 'sessions' && byDay();
   if (sums && !sums.has(day)) { day = [...sums.keys()].sort().at(-1) || ''; month = day.slice(0, 7); }
   press(ms);
   $('.oldest').hidden = view != 'facts';
   $('.project').hidden = $('.search').hidden = view == 'use';
   $('.search input').placeholder = 'Search ' + (sums ? count([...sums.values()].reduce((a, b) => a + b, 0), 'message') : count(mine(facts).filter(f => !f.retired).length, 'fact'));
-  if (key() == shown) mark(ms); else drawWell(from != view);
+  if (key() == shown) mark(ms); else drawWell(ms);
   if (words) view == 'facts' ? findFacts() : findMessages();
   else ({ facts: showFacts, sessions: open ? showSession : showDay, use: showUse })[view]();
 }
@@ -287,7 +287,8 @@ function findFacts() {
   const found = words.toLowerCase().split(/[^\p{L}\p{N}_.-]+/u).filter(Boolean);
   const all = mine(facts).filter(f => !f.retired && found.every(w => `${f.name} ${f.text} ${f.terms}`.toLowerCase().includes(w)));
   head(all.length, all.length == 1 ? 'result' : 'results');
-  fill(all.length ? sorted(all).map(f => factCard(f, found)).join('') : '<p class="note">No fact contains all these words. Try fewer words, or search in Sessions.</p>');
+  fill((all.length ? sorted(all).map(f => factCard(f, found)).join('') : '<p class="note">No fact contains all these words.</p>')
+    + '<p class="note"><button data-act="sessions">Search the old sessions for these words</button></p>');
 }
 
 function showDay() {
@@ -441,7 +442,7 @@ function clear() { words = $('.search input').value = ''; }
 $('.views').onclick = e => {
   const to = e.target.dataset.view;
   if (!to) return;
-  clear();
+  if (to == 'use') clear();
   visit(to == 'facts' ? 'facts/' + topic : to == 'use' ? 'use' : 'sessions/' + day);
 };
 $('.well').onclick = e => {
@@ -449,7 +450,9 @@ $('.well').onclick = e => {
   if (step) {
     const [y, m] = month.split('-').map(Number);
     month = new Date(Date.UTC(y, m - 1 + +step.dataset.step)).toISOString().slice(0, 7);
-    drawWell(true);
+    // The list must follow the month, so select its last day with messages.
+    const last = [...byDay().keys()].filter(d => d.startsWith(month)).sort().at(-1);
+    if (last) { clear(); visit('sessions/' + last, !open); } else drawWell(true);
     const next = $(`[data-step="${step.dataset.step}"]`);
     (next.disabled ? $('[data-step]:not([disabled])') : next)?.focus({ preventScroll: true });
   } else if (b && !b.disabled) {
@@ -484,6 +487,7 @@ list.onclick = async e => {
   const act = b.dataset.act;
   if (act == 'changes') changes(b);
   if (act == 'reload') location.reload();
+  if (act == 'sessions') visit('sessions/' + day);
   if (act == 'earlier') more(b, 1);
   if (act == 'later') more(b);
   if (act == 'back') { if (visits) { visits--; history.back(); } else visit('sessions/' + day); }

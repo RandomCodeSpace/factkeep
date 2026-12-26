@@ -190,7 +190,8 @@ fn the_page_shows_the_memory_and_cannot_change_it() {
     assert_eq!(get("data/unknown").0, 422);
     assert_eq!(get("data/session?id=999").0, 422);
     assert_eq!(agent.post(format!("{}/data/facts", s.server.page)).send_empty().unwrap().status().as_u16(), 405);
-    assert_eq!(post(&format!("{}/v1/put", s.server.page), &s.key, &fact("x", "y", 0)).0, 404);
+    let agent_call = agent.post(format!("{}/v1/put", s.server.page)).header("Authorization", format!("Bearer {}", s.key));
+    assert_eq!(agent_call.send_empty().unwrap().status().as_u16(), 404);
     assert_eq!(agent.get(&s.server.url).call().unwrap().status().as_u16(), 401, "the agents' address has no page");
     assert_eq!(s.ok("status", json!({})), used, "the page must not count as use");
 }
