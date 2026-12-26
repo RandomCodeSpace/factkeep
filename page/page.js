@@ -110,6 +110,7 @@ const short = name => name.slice(name.indexOf('/') + 1);
 const harness = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity' };
 const date = (d, options) => new Date(d + 'T00:00Z').toLocaleDateString('en-GB', { timeZone: 'UTC', ...options });
 const dated = d => date(d, { day: 'numeric', month: 'long', ...(d.slice(0, 4) != today().slice(0, 4) && { year: 'numeric' }) });
+const long = d => date(d, { weekday: 'long', day: 'numeric', month: 'long' });
 const today = () => new Date().toISOString().slice(0, 10);
 const time = at => new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 const mine = list => project ? list.filter(x => x.project == project) : list;
@@ -173,12 +174,8 @@ function projects() {
     + (local.length ? `<optgroup label="Folders without a repository">${local.map(option).join('')}</optgroup>` : '');
 }
 
-function head(number, name) {
-  const text = number.toLocaleString('en');
-  $('.number').classList.toggle('long', text.length > 3);
-  swap($('.number'), text, 46);
-  swap($('.name'), name, 14);
-}
+/* The line below the calendar or the columns. */
+const sum = (title, more = '') => swap($('.sum'), `<b>${title}</b> ${more}`, 14);
 
 function press(ms) {
   $$('.views button').forEach(b => {
@@ -208,16 +205,13 @@ function draw(ms = 230) {
   const sums = view == 'sessions' && byDay();
   if (sums && !sums.has(day)) { day = [...sums.keys()].sort().at(-1) || ''; month = day.slice(0, 7); }
   press(ms);
-  // The facts have a header above the list. The other views have the same controls in the card.
-  const facts = view == 'facts';
+  // All views have the same frame, so that nothing jumps when the view changes.
+  const facts = view == 'facts', use = view == 'use';
   $('main').className = view;
-  $('.title').hidden = !facts;
-  $('.head').hidden = facts;
-  $('.project').hidden = $('.search').hidden = view == 'use';
-  if (facts != !!$('.title .search')) {
-    $(facts ? '.title' : '.about')[facts ? 'prepend' : 'append']($('.project'));
-    $(facts ? '.title' : '.card').append($('.search'));
-  }
+  $('.oldest').hidden = !facts;
+  $('.sum').hidden = facts;
+  $('.project').hidden = $('.search').hidden = use;
+  $('.period').hidden = !use;
   $('.search input').placeholder = facts ? 'Search the facts' : 'Search the sessions';
   if (key() == shown) mark(ms); else drawWell(ms);
   $('.project select').value = project;
@@ -382,11 +376,11 @@ function toggle(line) {
 }
 
 function showDay() {
-  if (!day) { head(0, 'messages'); fill('<p class="note">There are no old sessions in this project.</p>'); return; }
-  head(+day.slice(8), date(day, { weekday: 'long' }));
+  if (!day) { sum(''); fill('<p class="note">There are no old sessions in this project.</p>'); return; }
   wait('day', { day }, all => {
     const those = mine(all);
-    fill(`<p class="note">${count(added(those.map(s => ({ count: s.messages }))), 'message')} in ${count(those.length, 'session')}</p>` + those.map(s => `<article class="fact">
+    sum(long(day), `${count(added(those.map(s => ({ count: s.messages }))), 'message')} in ${count(those.length, 'session')}`);
+    fill(those.map(s => `<article class="fact">
       <h3>${E(harness[s.harness] || s.harness)} <span>on ${E(s.machine)}</span></h3><p>${E(s.text)}</p>
       <div class="more"><span>${time(s.at)}</span><span>${count(s.messages, 'message')}</span>${project ? '' : `<span>${E(short(s.project))}</span>`}<a href="#session/${s.id}">Read</a></div></article>`).join(''));
   });
@@ -394,7 +388,7 @@ function showDay() {
 
 function findMessages() {
   wait('search', { q: words, project }, ({ all, hits }) => {
-    head(hits.length, hits.length == 1 ? 'result' : 'results');
+    sum(count(hits.length, 'result'));
     const note = !hits.length ? 'No old message contains these words. Try different words.' : !all ? 'No message contains all the words. These contain some of them.' : hits.length == 40 ? 'The best 40 results' : '';
     fill((note && `<p class="note">${note}</p>`) + hits.map(m => `<article class="fact"><h3>${who(m)} <span>${dated(m.day)}</span></h3>
       <p>${E(m.text.replace(/\s+/g, ' ')).replaceAll('\u0001', '<mark>').replaceAll('\u0002', '</mark>')}</p>
@@ -410,7 +404,7 @@ function showSession() {
     day = s.day;
     month = day.slice(0, 7);
     if (key() == shown) mark(230); else drawWell();
-    head(+day.slice(8), date(day, { weekday: 'long' }));
+    sum(long(day));
     fill(`<div class="top"><button class="round key" data-act="back" aria-label="Back"><svg viewBox="0 0 20 20"><path d="m12 5-5 5 5 5"/></svg></button>
       <div><h2>${E(harness[s.harness] || s.harness)} on ${E(s.machine)}</h2><span>${E(short(s.project))}, ${count(s.messages, 'message')}</span></div></div>
       ${messages[0].id > s.first ? '<button class="plain" data-act="earlier">Show earlier messages</button>' : ''}${messages.map(message).join('')}
@@ -445,7 +439,8 @@ function showUse() {
   const all = callDay ? calls.filter(c => c.day == callDay) : calls;
   const n = (...ops) => added(all.filter(c => ops.includes(c.op)));
   const total = added(all);
-  head(total, `${total == 1 ? 'call' : 'calls'}<span>${callDay ? dated(callDay) : 'in 14 days'}</span>`);
+  $('.period').textContent = callDay ? dated(callDay) : 'Last 14 days';
+  sum(count(total, 'call'));
   const card = (name, sum, text) => `<article class="fact"><h3>${name} <span class="count">${sum.toLocaleString('en')}</span></h3><p>${text}</p></article>`;
   const machines = new Map();
   for (const c of all) machines.set(c.key, (machines.get(c.key) || 0) + c.count);
@@ -611,7 +606,8 @@ function stick() {
   const card = $('.card'), edge = parseFloat(getComputedStyle($('main')).paddingTop);
   document.documentElement.style.setProperty('--stick', Math.min(edge, innerHeight - card.offsetHeight - edge) + 'px');
 }
-new ResizeObserver(() => { stick(); if (shown) { press(0); mark(0); } }).observe($('.card'));
+new ResizeObserver(() => { if (shown) press(0); }).observe($('.views'));
+new ResizeObserver(() => { stick(); if (shown) mark(0); }).observe($('.well'));
 new ResizeObserver(() => { if (list.matches('.panels') && columnsNow() != columnsShown) words ? findFacts() : showFacts(); }).observe(list);
 addEventListener('resize', stick);
 

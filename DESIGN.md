@@ -78,6 +78,7 @@ This table comes from the documentation and, for OpenCode, from its plugin types
 The page shows the user what is in the memory: the facts and their changes, the old sessions by day, and how often agents use the memory.
 
 - The facts are in panels: one for each project, or one for each topic when the user selects a project. Each fact is one line. The user opens a line to read the details, the date of the last check and the history.
+- All views have the same frame: the switch and the selection on the left, and one header above the list. Nothing in the frame moves when the view changes.
 - It is read-only. It opens the database with a separate read-only connection, so a slow request does not stop the agents. Its requests do not count as use.
 - It is three small files and one font in the program. There is no build step and no JavaScript library.
 - Old sessions can contain any text. The page never runs it, and the browser may load files only from the same address.

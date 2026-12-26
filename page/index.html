@@ -20,29 +20,25 @@
         <button data-view="use">Use</button>
       </nav>
     </div>
-    <div class="head" aria-live="polite">
-      <div class="number"></div>
-      <div class="about">
-        <div class="name"></div>
-        <label class="project">
-          <select aria-label="Project"></select>
-          <svg viewBox="0 0 20 20"><path d="m6 8 4 4 4-4"/></svg>
-        </label>
-      </div>
-    </div>
     <div class="well"></div>
-    <form class="search">
-      <label><input type="search" enterkeyhint="search" autocomplete="off" aria-label="Search"></label>
-      <button class="round key" aria-label="Search">
-        <svg viewBox="0 0 20 20"><circle cx="9" cy="9" r="5.5"/><path d="M13.2 13.2 17 17"/></svg>
-      </button>
-    </form>
+    <div class="sum" aria-live="polite"></div>
   </section>
-  <section>
+  <section class="side">
     <header class="title">
+      <label class="project">
+        <select aria-label="Project"></select>
+        <svg viewBox="0 0 20 20"><path d="m6 8 4 4 4-4"/></svg>
+      </label>
+      <h1 class="period"></h1>
       <button class="round key oldest" aria-pressed="false" aria-label="Oldest check first" title="Oldest check first">
         <svg viewBox="0 0 20 20"><path d="M3 6h7M14 6h3M3 14h3M10 14h7"/><circle cx="12" cy="6" r="2"/><circle cx="8" cy="14" r="2"/></svg>
       </button>
+      <form class="search">
+        <label><input type="search" enterkeyhint="search" autocomplete="off" aria-label="Search"></label>
+        <button class="round key" aria-label="Search">
+          <svg viewBox="0 0 20 20"><circle cx="9" cy="9" r="5.5"/><path d="M13.2 13.2 17 17"/></svg>
+        </button>
+      </form>
     </header>
     <div class="list"></div>
   </section>
