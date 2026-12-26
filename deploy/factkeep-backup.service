@@ -6,11 +6,9 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 User=factkeep
-# The rclone remote "factkeep-crypt" encrypts the file before the upload.
+# The file is in a private /tmp that systemd removes. The rclone remote "factkeep-crypt" encrypts the file before the upload.
 Environment=RCLONE_CONFIG=/var/lib/factkeep/rclone.conf
-RuntimeDirectory=factkeep-backup
-RuntimeDirectoryMode=0700
-ExecStart=/bin/sh -ec 'f="$RUNTIME_DIRECTORY/factkeep-$(date -u +%%Y-%%m-%%dT%%H%%M%%SZ).db"; \
+ExecStart=/bin/sh -ec 'f="/tmp/factkeep-$(date -u +%%Y-%%m-%%dT%%H%%M%%SZ).db"; \
   /usr/local/bin/factkeep backup --data /var/lib/factkeep "$f"; \
   rclone copy "$f" factkeep-crypt:; \
   rclone delete --min-age 14d --include "factkeep-*.db" factkeep-crypt:'
