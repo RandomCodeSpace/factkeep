@@ -28,7 +28,7 @@ This document records the design, the measurements and the items that are not pr
 
 ### Stale and duplicate facts
 
-- When an agent saves a new fact, the server also returns existing facts with similar words. The agent can then update the old fact and retire the duplicate. This check matches words, so it can miss duplicates.
+- When an agent saves a new fact, the server also returns existing facts that share at least 40% of its words. The agent can then update the old fact and retire the duplicate. This check matches words, so it can miss duplicates.
 - Each result shows the date of the last check. If an agent saves the same text again, only this date changes. There is no new revision.
 - If a fact does not agree with the code or the user, the agent corrects or retires it.
 - An agent can review one project when the user asks. It starts with the oldest check dates, compares the facts with the code, combines duplicates and retires wrong facts.
@@ -43,7 +43,7 @@ Old agent sessions are imported one time. They go into the same SQLite file, but
 - It keeps only the text that the user and the agent wrote. It ignores tool output, reasoning and internal records.
 - It replaces text that looks like a key or a password before it sends anything. A pattern check does not find every secret.
 - It skips messages that the server already has. You can stop it and start it again.
-- History is read-only. The MCP tool `history` searches it.
+- History is read-only. The MCP tool `history` searches it. It shows a repeated summary only one time, and marks messages from one agent to another.
 - The server does not change history into facts, because that needs an LLM. An agent reads the history of one project and saves the facts that are still true. This is tested with one active project before the other projects.
 
 ### Hooks
@@ -51,7 +51,7 @@ Old agent sessions are imported one time. They go into the same SQLite file, but
 A hook reads the memory without a decision by the agent.
 
 - At the start of a session, the hook adds the fact names of the project, within a byte limit, and one line about `history`.
-- Before each prompt, the hook searches the facts and adds a maximum of three. A fact must share at least two words with the prompt. The hook does not repeat a fact in the same session, and it does not search history.
+- Before each prompt, the hook searches the facts and adds a maximum of three. A score decides if a fact matches: rare words count more than common words, words in the name or the search terms count double, and a long prompt needs more shared words. The old messages show how rare a word is. The hook does not repeat a fact in the same session, and it does not search history.
 - If the server does not answer in one second, the hook adds nothing and the agent continues.
 - A hook cannot decide what is a fact. The agent still saves facts with `put`. The text from the session hook tells it to do that.
 
@@ -102,7 +102,7 @@ The components are the official Rust MCP SDK (`rmcp`), Tokio, Axum and `rusqlite
 
 ## Search
 
-- Search needs all words first. If no fact has all of them, one word is sufficient.
+- Search needs all words first. If no fact has all of them, it uses the same score as the hook with a lower limit, and says that these facts are only near.
 - A joined word such as `agent-mem` matches only as a phrase.
 - Use exact words and word stems, so that "signing" finds "signed".
 - Let the agent save more search terms with a fact, for example "publish" and "go live" for a release fact.
@@ -144,6 +144,19 @@ One server with 8 virtual CPUs and 69,000 old messages. The search and hook time
 | History search on the server | 4.8 ms |
 | Hook request on the server | 0.3 ms |
 | Complete hook on a different machine, with 15 ms network delay | 79 ms |
+
+### Selection of facts for a prompt
+
+An agent made 25 facts for one active project from its old sessions. Then we used 300 real prompts from the same project, and 20 new prompts with a known correct fact.
+
+| Rule | Real prompts that got facts | Correct facts found |
+|---|---:|---:|
+| Two shared words | 74% | not measured |
+| Score, limit 2.75 | 9% | 14 of 20 |
+
+With two shared words, many facts did not relate to the prompt. The limit was selected with 20 other prompts, where the score found 18 correct facts. One person wrote all known prompts, so other prompts can give a different result.
+
+Different facts shared 36% of their words or less. Five facts with the same meaning but different words shared 53% or more. This is the reason for the limit of 40%.
 
 ### Conflicts
 

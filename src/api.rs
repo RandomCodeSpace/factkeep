@@ -35,9 +35,10 @@ pub struct Put {
     pub project: String,
     /// One topic, for example `release/signing`.
     pub name: String,
-    /// One short fact with its reason.
+    /// One short fact with its reason, 2000 bytes or less.
     pub text: String,
     /// Other words that an agent could search for, for example `publish go-live`.
+    /// If you omit this in an update, the old terms stay.
     pub terms: Option<String>,
     /// The revision that you read. Use 0 for a new fact.
     pub rev: i64,
@@ -59,6 +60,8 @@ pub struct History {
     pub query: Option<String>,
     /// Read one message from a search result, with the messages around it.
     pub id: Option<i64>,
+    /// With `id`: start at this byte of a long message.
+    pub from: Option<usize>,
     /// Omit it to search all projects.
     pub project: Option<String>,
 }

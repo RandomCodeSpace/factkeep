@@ -20,6 +20,13 @@ const GLOBAL: &str = "global";
 const MAX_FACT_BYTES: usize = 2000;
 const FIND_BYTES: usize = 3000;
 const HOOK_BYTES: usize = 1500;
+const MESSAGE_BYTES: usize = 6000;
+/// A prompt gets a fact only from this score. Measured with real prompts, see DESIGN.md.
+const HOOK_SCORE: f64 = 2.75;
+/// Below this score, a fact is not worth a place in a search result.
+const FIND_SCORE: f64 = 1.5;
+/// Two facts are similar if they share this part of their words. Measured with real facts, see DESIGN.md.
+const SIMILAR: f64 = 0.4;
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%SZ','now')";
 
 const SCHEMA: &str = "
@@ -71,6 +78,19 @@ struct Fact {
     retired: bool,
     checked: String,
 }
+
+/// How well a fact agrees with a text.
+struct Related {
+    id: i64,
+    score: f64,
+    /// The part of the text that the fact also contains, from 0 to 1.
+    share: f64,
+}
+
+/// Agents also send messages with the role "user" to other agents.
+const ROLE: &str = "case when m.role = 'user' and (m.text like '[T3 Code: the agent%' or m.text like 'Delegated task%'
+    or m.text like 'You are a subagent%' or m.text like 'Act as the % sub-agent%' or m.text like '[Workflow harness%'
+    or m.text like 'This session is being continued%') then 'agent' else m.role end";
 
 const FACT: &str = "f.id, f.project, f.name, f.rev, f.text, f.terms, f.retired, substr(f.checked_at, 1, 10)";
 
@@ -166,6 +186,8 @@ pub struct Store {
     read: Mutex<Connection>,
     /// Facts that a hook already gave to a session, so that it does not repeat them.
     given: Mutex<HashMap<String, HashSet<(i64, i64)>>>,
+    /// How rare a word is in all old messages.
+    rarity: Mutex<HashMap<String, f64>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -188,7 +210,7 @@ impl Store {
             1 => {}
             other => anyhow::bail!("this program does not know database version {other}"),
         }
-        Ok(Self { write: Mutex::new(write), read: Mutex::new(connect(path)?), given: Mutex::default() })
+        Ok(Self { write: Mutex::new(write), read: Mutex::new(connect(path)?), given: Mutex::default(), rarity: Mutex::default() })
     }
 
     pub fn call(&self, caller: &Caller, op: &str, body: &[u8]) -> Result<String> {
@@ -245,23 +267,23 @@ impl Store {
         if words.is_empty() {
             refuse!("query must contain a word");
         }
-        for join in [" ", " OR "] {
-            let facts: Vec<Fact> = db
-                .prepare_cached(&format!(
-                    "select {FACT} from facts_fts join facts f on f.id = facts_fts.rowid
-                     where facts_fts match ?1 and not f.retired and f.project in (?2, ?3)
-                     order by bm25(facts_fts, 4.0, 1.0, 3.0), f.id limit ?4"
-                ))?
-                .query_map(
-                    params![matcher(&words, join), project, shared(caller), q.limit.unwrap_or(3).clamp(1, 20)],
-                    Fact::from_row,
-                )?
-                .collect::<Result<_, _>>()?;
-            if !facts.is_empty() {
-                return Ok((show(&facts, FIND_BYTES), true));
-            }
+        let limit = q.limit.unwrap_or(3).clamp(1, 20);
+        let facts: Vec<Fact> = db
+            .prepare_cached(&format!(
+                "select {FACT} from facts_fts join facts f on f.id = facts_fts.rowid
+                 where facts_fts match ?1 and not f.retired and f.project in (?2, ?3)
+                 order by bm25(facts_fts, 4.0, 1.0, 3.0), f.id limit ?4"
+            ))?
+            .query_map(params![matcher(&words, " "), project, shared(caller), limit], Fact::from_row)?
+            .collect::<Result<_, _>>()?;
+        if !facts.is_empty() {
+            return Ok((show(&facts, FIND_BYTES), true));
         }
-        Ok(("No fact contains these words. Try list, or history for old sessions.".into(), false))
+        let near = self.related(&db, &project, shared(caller), &words, |r| r.score >= FIND_SCORE, limit as usize)?;
+        if !near.is_empty() {
+            return Ok((format!("No fact has all words. The nearest facts:\n{}", show(&near, FIND_BYTES)), true));
+        }
+        Ok(("No fact matches. Try list, or history for old sessions.".into(), false))
     }
 
     fn list(&self, caller: &Caller, q: List) -> Result<(String, bool)> {
@@ -352,7 +374,12 @@ impl Store {
         }
         let terms = terms.or(old.as_ref().map(|o| o.terms.clone())).unwrap_or_default();
         let id = Self::save(&tx, caller, old.as_ref(), &project, &name, text, &terms, false)?;
-        let similar = if old.is_none() { related(&tx, &project, shared(caller), text, 3, Some(id))? } else { vec![] };
+        let similar = if old.is_none() {
+            let words = words(&format!("{} {text}", name.replace('/', " ")));
+            self.related(&tx, &project, shared(caller), &words, |r| r.share >= SIMILAR && r.id != id, 3)?
+        } else {
+            vec![]
+        };
         tx.commit()?;
         let mut out = format!("Saved {name} rev {}.", q.rev + 1);
         if !similar.is_empty() {
@@ -435,23 +462,27 @@ impl Store {
         };
         let db = lock(&self.read);
         if let Some(id) = q.id {
-            return Ok((Self::message(&db, id, project.as_deref())?, true));
+            return Ok((Self::message(&db, id, q.from.unwrap_or(0), project.as_deref())?, true));
         }
         let words = words(q.query.as_deref().unwrap_or_default());
         if words.is_empty() {
             refuse!("give a query with key words, or an id from a search result");
         }
         for join in [" ", " OR "] {
-            let mut out = String::new();
-            let mut statement = db.prepare_cached(
-                "select m.id, substr(m.at, 1, 10), m.project, m.harness, m.role, snippet(messages_fts, 0, '', '', '…', 48)
+            let (mut out, mut seen) = (String::new(), HashSet::new());
+            let mut statement = db.prepare_cached(&format!(
+                "select m.id, substr(m.at, 1, 10), m.project, m.harness, {ROLE}, snippet(messages_fts, 0, '', '', '…', 48)
                  from messages_fts join messages m on m.id = messages_fts.rowid
                  where messages_fts match ?1 and (?2 is null or m.project = ?2)
-                 order by bm25(messages_fts), m.id desc limit 5",
-            )?;
+                 order by bm25(messages_fts), m.id desc limit 50"
+            ))?;
             let mut rows = statement.query(params![matcher(&words, join), project])?;
             while let Some(r) = rows.next()? {
-                let text: String = r.get(5)?;
+                let text = r.get::<_, String>(5)?.replace('\n', " ");
+                // Agents repeat summaries. Show each one only one time.
+                if !seen.insert(text.chars().filter(|c| c.is_alphanumeric()).take(80).collect::<String>()) {
+                    continue;
+                }
                 let _ = writeln!(
                     out,
                     "id {} [{} {} {} {}]: {}",
@@ -460,8 +491,11 @@ impl Store {
                     r.get::<_, String>(2)?,
                     r.get::<_, String>(3)?,
                     r.get::<_, String>(4)?,
-                    cut(&text.replace('\n', " "), 600)
+                    cut(&text, 600)
                 );
+                if seen.len() == 5 {
+                    break;
+                }
             }
             if !out.is_empty() {
                 return Ok((format!("Old messages can be out of date. Use history with an id to read more.\n{out}"), true));
@@ -470,7 +504,7 @@ impl Store {
         Ok(("No old message contains these words.".into(), false))
     }
 
-    fn message(db: &Connection, id: i64, project: Option<&str>) -> Result<String> {
+    fn message(db: &Connection, id: i64, from: usize, project: Option<&str>) -> Result<String> {
         let session: Option<String> = db
             .query_row("select session from messages where id = ?1 and (?2 is null or project = ?2)", params![id, project], |r| {
                 r.get(0)
@@ -478,16 +512,29 @@ impl Store {
             .optional()?;
         let Some(session) = session else { refuse!("there is no message {id}") };
         let mut out = String::new();
-        let mut statement = db.prepare_cached(
-            "select id, substr(at, 1, 16), role, text from messages where id in (
+        let mut statement = db.prepare_cached(&format!(
+            "select id, substr(at, 1, 16), {ROLE}, text from messages m where id in (
                select id from (select id from messages where session = ?1 and id < ?2 order by id desc limit 2)
-               union select id from (select id from messages where session = ?1 and id >= ?2 order by id limit 3)) order by id",
-        )?;
+               union select id from (select id from messages where session = ?1 and id >= ?2 order by id limit 3)) order by id"
+        ))?;
         let mut rows = statement.query(params![session, id])?;
         while let Some(r) = rows.next()? {
             let this: i64 = r.get(0)?;
-            let text = cut(&r.get::<_, String>(3)?, if this == id { 6000 } else { 700 });
-            let _ = writeln!(out, "id {this} [{} {}]: {text}\n", r.get::<_, String>(1)?, r.get::<_, String>(2)?);
+            let text: String = r.get(3)?;
+            let head = format!("id {this} [{} {}]", r.get::<_, String>(1)?, r.get::<_, String>(2)?);
+            if this != id {
+                if from == 0 {
+                    let _ = writeln!(out, "{head}: {}\n", cut(&text, 700));
+                }
+                continue;
+            }
+            // Rounds down, as `cut` does, so that no character is lost between two parts.
+            let start = (0..=from.min(text.len())).rev().find(|&i| text.is_char_boundary(i)).unwrap_or(0);
+            let _ = writeln!(out, "{head}: {}", cut(&text[start..], MESSAGE_BYTES));
+            if text.len() - start > MESSAGE_BYTES {
+                let _ = writeln!(out, "To read more, use the same id with from {}.", start + MESSAGE_BYTES);
+            }
+            out.push('\n');
         }
         Ok(out)
     }
@@ -499,7 +546,7 @@ impl Store {
             lock(&self.given).remove(&q.session);
             return Ok((Self::introduce(&db, &project, shared(caller))?, true));
         };
-        let mut facts = related(&db, &project, shared(caller), &prompt, 2, None)?;
+        let mut facts = self.related(&db, &project, shared(caller), &words(&prompt), |r| r.score >= HOOK_SCORE, 3)?;
         let mut sessions = lock(&self.given);
         if sessions.len() > 1000 {
             sessions.clear();
@@ -574,6 +621,66 @@ impl Store {
         Ok(format!("{new} of {total}"))
     }
 
+    /// The natural logarithm of how rare a word is, from 0 (in each message) to 7.
+    fn rarity(&self, db: &Connection, word: &str) -> Result<f64> {
+        let mut known = lock(&self.rarity);
+        if let Some(rarity) = known.get(word) {
+            return Ok(*rarity);
+        }
+        let total: f64 = db.prepare_cached("select ifnull(max(id), 0) from messages")?.query_row([], |r| r.get(0))?;
+        if total < 1000.0 {
+            return Ok(4.0); // Not sufficient text to know.
+        }
+        let count: f64 = db
+            .prepare_cached("select count(*) from (select 1 from messages_fts where messages_fts match ?1 limit 20000)")?
+            .query_row([format!("\"{word}\"")], |r| r.get(0))?;
+        let rarity = (total / count.max(1.0)).ln().clamp(0.0, 7.0);
+        if known.len() > 20_000 {
+            known.clear();
+        }
+        known.insert(word.to_owned(), rarity);
+        Ok(rarity)
+    }
+
+    /// Facts that share words with a text, best first. Rare words count more, and words in the name or the
+    /// search terms count double. A long text needs more shared words.
+    fn related(
+        &self,
+        db: &Connection,
+        project: &str,
+        shared: &str,
+        words: &[String],
+        keep: impl Fn(&Related) -> bool,
+        limit: usize,
+    ) -> Result<Vec<Fact>> {
+        let mut found: HashMap<i64, Related> = HashMap::new();
+        let mut all = 0.0;
+        let mut statement = db.prepare_cached(
+            "select f.id, f.id in (select rowid from facts_fts where facts_fts match '{name terms} : ' || ?1)
+             from facts_fts join facts f on f.id = facts_fts.rowid
+             where facts_fts match ?1 and not f.retired and f.project in (?2, ?3)",
+        )?;
+        for word in words {
+            let rarity = self.rarity(db, word)?;
+            all += rarity;
+            let mut rows = statement.query([&format!("\"{word}\""), project, shared])?;
+            while let Some(r) = rows.next()? {
+                let id = r.get(0)?;
+                let fact = found.entry(id).or_insert(Related { id, score: 0.0, share: 0.0 });
+                fact.score += if r.get(1)? { rarity } else { rarity / 2.0 };
+                fact.share += rarity;
+            }
+        }
+        let mut best: Vec<Related> = found
+            .into_values()
+            .map(|r| Related { score: r.score / (words.len() as f64).sqrt(), share: r.share / all.max(1.0), ..r })
+            .filter(keep)
+            .collect();
+        best.sort_by(|a, b| b.score.total_cmp(&a.score).then(a.id.cmp(&b.id)));
+        let mut one = db.prepare_cached(&format!("select {FACT} from facts f where id = ?1"))?;
+        best.iter().take(limit).map(|r| Ok(one.query_row([r.id], Fact::from_row)?)).collect()
+    }
+
     fn status(&self, caller: &Caller) -> Result<String> {
         let db = lock(&self.read);
         let mut out = format!("factkeep {} with key {}\n", env!("CARGO_PKG_VERSION"), caller.name);
@@ -616,28 +723,4 @@ impl Store {
         anyhow::ensure!(check == "ok", "the backup is damaged: {check}");
         Ok(())
     }
-}
-
-/// Up to three facts that share at least `need` words with the text. Rare words count more.
-fn related(db: &Connection, project: &str, shared: &str, text: &str, need: usize, not: Option<i64>) -> Result<Vec<Fact>> {
-    let words = words(text);
-    let need = need.min(words.len());
-    let mut scores: HashMap<i64, (usize, f64)> = HashMap::new();
-    let mut statement = db.prepare_cached(
-        "select f.id from facts_fts join facts f on f.id = facts_fts.rowid
-         where facts_fts match ?1 and not f.retired and f.project in (?2, ?3)",
-    )?;
-    for word in &words {
-        let ids: Vec<i64> =
-            statement.query_map([&format!("\"{word}\""), project, shared], |r| r.get(0))?.collect::<Result<_, _>>()?;
-        for id in &ids {
-            let score = scores.entry(*id).or_default();
-            score.0 += 1;
-            score.1 += 1.0 / ids.len() as f64;
-        }
-    }
-    let mut best: Vec<_> = scores.into_iter().filter(|(id, (n, _))| *n >= need && Some(*id) != not).collect();
-    best.sort_by(|a, b| b.1.1.total_cmp(&a.1.1).then(a.0.cmp(&b.0)));
-    let mut one = db.prepare_cached(&format!("select {FACT} from facts f where id = ?1"))?;
-    best.iter().take(3).map(|(id, _)| Ok(one.query_row([id], Fact::from_row)?)).collect()
 }

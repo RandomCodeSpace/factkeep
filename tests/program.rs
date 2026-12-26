@@ -328,5 +328,18 @@ fn an_import_can_run_again_and_history_finds_it() {
     let id: i64 = found.lines().nth(1).unwrap().split(' ').nth(1).unwrap().parse().unwrap();
     assert!(s.ok("history", json!({"id": id})).contains("Why no vectors?"));
     assert!(!s.ok("history", json!({"query": "token"})).contains("abcd1234"));
-    assert!(s.ok("status", json!({})).contains("5 old messages"));
+
+    // Repeated summaries take one place, a long message has parts, and an agent is not the user.
+    let summary = |i: i32| {
+        json!({"project": "me/app", "harness": "codex", "session": "y", "role": "user", "at": "",
+        "text": format!("Delegated task: the walrus summary is always the same text, and only its end is different. {}{i}", "é ".repeat(4000))})
+    };
+    s.ok("import", json!({"messages": (0..8).map(summary).collect::<Vec<_>>()}));
+    let found = s.ok("history", json!({"query": "walrus"}));
+    assert!(found.matches("walrus").count() == 1 && found.contains(" agent]"), "{found}");
+    let id: i64 = found.lines().nth(1).unwrap().split(' ').nth(1).unwrap().parse().unwrap();
+    assert!(s.ok("history", json!({"id": id})).contains("with from 6000"));
+    let end = s.ok("history", json!({"id": id, "from": 12001}));
+    assert!(end.trim_end().ends_with(char::is_numeric) && !end.contains("with from"), "{end}");
+    assert!(s.ok("status", json!({})).contains("13 old messages"));
 }
