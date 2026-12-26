@@ -18,6 +18,8 @@ use std::{
 
 const GLOBAL: &str = "global";
 const MAX_FACT_BYTES: usize = 2000;
+/// The first line of a fact is the fact itself. The web page shows only this line.
+const MAX_LINE: usize = 120;
 const FIND_BYTES: usize = 3000;
 const HOOK_BYTES: usize = 1500;
 const MESSAGE_BYTES: usize = 6000;
@@ -348,6 +350,12 @@ impl Store {
         }
         if text.is_empty() || text.len() > MAX_FACT_BYTES {
             refuse!("text must have 1 to {MAX_FACT_BYTES} bytes, and it has {}. Save one short fact", text.len());
+        }
+        let line = text.lines().next().unwrap_or_default().chars().count();
+        if line > MAX_LINE {
+            refuse!(
+                "the first line must be the fact in one sentence of {MAX_LINE} characters or less, and it has {line}. Put the reason and the details on the next lines"
+            );
         }
         if q.terms.as_ref().is_some_and(|t| t.len() > 500) {
             refuse!("terms must have 500 bytes or less");

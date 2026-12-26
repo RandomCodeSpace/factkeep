@@ -278,9 +278,11 @@ fn put_checks_the_text_and_shows_similar_facts() {
     assert!(s.refused("put", fact("key", &secret, 0)).contains("password"));
     assert!(s.refused("put", fact("long", &"x".repeat(2001), 0)).contains("2000"));
     assert!(s.refused("put", fact("bad name", "x", 0)).contains("name"));
+    // The first line is the fact. The details come after it.
+    assert!(s.refused("put", fact("report", &"word ".repeat(30), 0)).contains("first line"));
     // A fact that does not fit is never cut.
     for i in 0..3 {
-        s.ok("put", fact(&format!("big/{i}"), &format!("zebra {}", "word ".repeat(300)), 0));
+        s.ok("put", fact(&format!("big/{i}"), &format!("zebra\n{}", "word ".repeat(300)), 0));
     }
     let found = s.ok("find", json!({"project": "me/app", "query": "zebra"}));
     assert!(found.contains("use get") && found.len() < 3200, "{found}");

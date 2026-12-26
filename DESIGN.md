@@ -22,7 +22,8 @@ This document records the design, the measurements and the items that are not pr
 
 ### Facts
 
-- One key identifies one fact that can change independently, for example `release/signing` and `release/checks`.
+- One key identifies one fact that can change independently, for example `release/signing` and `release/checks`. The first part is a topic that several facts share.
+- The first line is the fact in one sentence of 120 characters or less. The server refuses a longer one. The next lines give the exact rule, the reason and the source with its date. So a person can read many facts quickly, and an agent does not save a report of a conversation.
 - Each change creates a new revision. Old revisions stay available.
 - An update must give the revision that the agent read. If the fact changed after that, the server rejects the update and returns the current revision. The agent then reads both texts and writes a combined fact.
 - The server never decides which statement is true.
@@ -76,6 +77,7 @@ This table comes from the documentation and, for OpenCode, from its plugin types
 
 The page shows the user what is in the memory: the facts and their changes, the old sessions by day, and how often agents use the memory.
 
+- The facts are in panels: one for each project, or one for each topic when the user selects a project. Each fact is one line. The user opens a line to read the details, the date of the last check and the history.
 - It is read-only. It opens the database with a separate read-only connection, so a slow request does not stop the agents. Its requests do not count as use.
 - It is three small files and one font in the program. There is no build step and no JavaScript library.
 - Old sessions can contain any text. The page never runs it, and the browser may load files only from the same address.

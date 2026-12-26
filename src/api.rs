@@ -33,9 +33,12 @@ pub struct Get {
 pub struct Put {
     /// `owner/repo` from the Git remote, or `global` for user preferences.
     pub project: String,
-    /// One topic, for example `release/signing`.
+    /// A topic and the name of one fact, for example `release/signing`. Use a topic that the project has,
+    /// because the web page shows the facts of one topic together. `list` shows the names.
     pub name: String,
-    /// One short fact with its reason, 2000 bytes or less.
+    /// First line: the fact itself in one sentence of 120 characters or less, for example
+    /// `Release tags need a signature.`, not a report such as "the user said". Next lines: the exact
+    /// rule, the reason, and `Source: user, 2026-01-31`. 2000 bytes or less.
     pub text: String,
     /// Other words that an agent could search for, for example `publish go-live`.
     /// If you omit this in an update, the old terms stay.

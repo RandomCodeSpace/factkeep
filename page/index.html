@@ -19,9 +19,6 @@
         <button data-view="sessions">Sessions</button>
         <button data-view="use">Use</button>
       </nav>
-      <button class="round key oldest" aria-pressed="false" aria-label="Oldest check first" title="Oldest check first">
-        <svg viewBox="0 0 20 20"><path d="M3 6h7M14 6h3M3 14h3M10 14h7"/><circle cx="12" cy="6" r="2"/><circle cx="8" cy="14" r="2"/></svg>
-      </button>
     </div>
     <div class="head" aria-live="polite">
       <div class="number"></div>
@@ -41,7 +38,14 @@
       </button>
     </form>
   </section>
-  <section class="list"></section>
+  <section>
+    <header class="title">
+      <button class="round key oldest" aria-pressed="false" aria-label="Oldest check first" title="Oldest check first">
+        <svg viewBox="0 0 20 20"><path d="M3 6h7M14 6h3M3 14h3M10 14h7"/><circle cx="12" cy="6" r="2"/><circle cx="8" cy="14" r="2"/></svg>
+      </button>
+    </header>
+    <div class="list"></div>
+  </section>
 </main>
 <noscript>This page needs JavaScript.</noscript>
 </html>

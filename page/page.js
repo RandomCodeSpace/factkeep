@@ -103,46 +103,27 @@ async function get(name, ask = {}) {
 let facts = [], days = [], calls = [], stamp = 0;
 
 /* What the page shows */
-let view = 'facts', topic = '', day = '', callDay = '', open = 0, month = '', words = '', oldest = false, project = '';
+let view = 'facts', day = '', callDay = '', open = 0, month = '', words = '', oldest = false, project = '';
 try { project = localStorage.project || ''; } catch { /* The page then starts with all projects. */ }
 
 const short = name => name.slice(name.indexOf('/') + 1);
 const harness = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity' };
-const RETIRED = '~retired', OTHER = '~other';
 const date = (d, options) => new Date(d + 'T00:00Z').toLocaleDateString('en-GB', { timeZone: 'UTC', ...options });
 const dated = d => date(d, { day: 'numeric', month: 'long', ...(d.slice(0, 4) != today().slice(0, 4) && { year: 'numeric' }) });
 const today = () => new Date().toISOString().slice(0, 10);
 const time = at => new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 const mine = list => project ? list.filter(x => x.project == project) : list;
 const cell = (value, chosen, inside, more = '') =>
-  `<button class="cell" data-value="${E(value)}" aria-pressed="${value === chosen && !words}" ${more}>${inside}</button>`;
-const dots = n => n > 6 ? `<span class="many">${n}</span>` : `<span class="dots">${'<i></i>'.repeat(n)}</span>`;
+  `<button class="cell" data-value="${E(value)}" aria-pressed="${value === chosen}" ${more}>${inside}</button>`;
+const dots = n => `<span class="dots">${'<i></i>'.repeat(n)}</span>`;
 
-/* The facts by topic, or first by project, because all topics of all projects are too many. */
-function grouped() {
-  const groups = new Map();
-  for (const f of mine(facts)) {
-    const name = f.retired ? RETIRED : project ? f.name.split('/')[0] : f.project;
-    if (!groups.has(name)) groups.set(name, []);
-    groups.get(name).push(f);
-  }
-  // Many topics with only one fact make a long list, so they go into one group.
-  const single = [...groups].filter(([name, all]) => name != RETIRED && all.length == 1);
-  if (project && groups.size > 12 && single.length > 1) {
-    single.forEach(([name]) => groups.delete(name));
-    if (groups.size > groups.has(RETIRED)) groups.set(OTHER, single.map(([, all]) => all[0]));
-  }
-  return groups;
+/* The projects with facts: the general facts first, then the projects with the most facts. */
+function sources() {
+  const sums = new Map();
+  for (const f of facts) if (!f.retired) sums.set(f.project, (sums.get(f.project) || 0) + 1);
+  return [...sums].sort((a, b) => (b[0] == 'global') - (a[0] == 'global') || b[1] - a[1]).map(x => x[0]);
 }
-
-function topics() {
-  const groups = grouped(), last = name => name == OTHER ? 1 : name == RETIRED ? 2 : 0;
-  const all = [...groups].map(([name, list]) => [name, list.length]).sort((a, b) => last(a[0]) - last(b[0]) || b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
-  return (project ? '<div class="month up"><button class="round key" aria-label="All projects"><svg viewBox="0 0 20 20"><path d="m12 5-5 5 5 5"/></svg></button><span>All projects</span></div>' : '')
-    + cell('', topic, '<b>all</b>')
-    + all.map(([name, n]) => cell(name, topic, `<b title="${E(label(name))}">${E(project ? label(name) : short(label(name)))}</b>${project ? dots(n) : `<span class="many">${n}</span>`}`)).join('');
-}
-const label = name => name.replace('~', '');
+const names = () => cell('', project, 'All projects') + sources().map(name => cell(name, project, `<span title="${E(name)}">${E(short(name))}</span>`)).join('');
 
 function byDay() {
   const sums = new Map();
@@ -179,16 +160,15 @@ function columns() {
 }
 
 function projects() {
-  const sums = new Map();
-  const add = (name, n) => sums.set(name, (sums.get(name) || 0) + n);
-  if (view == 'facts') facts.forEach(f => f.retired || add(f.project, 1)); else days.forEach(d => add(d.project, d.messages));
-  if (project && !sums.has(project)) sums.set(project, 0);
-  const names = [...sums].sort((a, b) => b[1] - a[1]), shorts = names.map(n => short(n[0]));
-  const option = ([name, n]) => {
-    const s = short(name), label = shorts.filter(x => x == s).length > 1 ? name : s;
-    return `<option value="${E(name)}" ${name == project ? 'selected' : ''}>${E(label)} (${n.toLocaleString('en')})</option>`;
-  };
-  const local = names.filter(n => n[0].startsWith('local/')), rest = names.filter(n => !n[0].startsWith('local/'));
+  let all = sources();
+  if (view != 'facts') {
+    const sums = new Map();
+    for (const d of days) sums.set(d.project, (sums.get(d.project) || 0) + d.messages);
+    all = [...sums].sort((a, b) => b[1] - a[1]).map(x => x[0]);
+  }
+  if (project && !all.includes(project)) all.push(project);
+  const shorts = all.map(short), local = all.filter(n => n.startsWith('local/')), rest = all.filter(n => !n.startsWith('local/'));
+  const option = name => `<option value="${E(name)}">${E(shorts.filter(x => x == short(name)).length > 1 ? name : short(name))}</option>`;
   $('.project select').innerHTML = '<option value="">All projects</option>' + rest.map(option).join('')
     + (local.length ? `<optgroup label="Folders without a repository">${local.map(option).join('')}</optgroup>` : '');
 }
@@ -210,10 +190,10 @@ function press(ms) {
 }
 
 function mark(ms) {
-  const value = view == 'facts' ? topic : view == 'use' ? callDay : day;
+  const value = view == 'facts' ? project : view == 'use' ? callDay : day;
   let on;
   $$('.well .cell').forEach(c => {
-    const is = c.dataset.value === value && !words && !(view == 'use' && !value);
+    const is = c.dataset.value === value && !(words && view != 'facts') && !(view == 'use' && !value);
     c.setAttribute('aria-pressed', is);
     vary(c, '--s', is ? 1 : 0, ms * .7);
     if (is) on = c;
@@ -222,31 +202,41 @@ function mark(ms) {
 }
 
 /* The well changes only if one of these changes. */
-const key = () => [view, project, view == 'sessions' && month, stamp].join(' ');
+const key = () => [view, view != 'facts' && project, view == 'sessions' && month, stamp].join(' ');
 let shown = '';
 function draw(ms = 230) {
   const sums = view == 'sessions' && byDay();
   if (sums && !sums.has(day)) { day = [...sums.keys()].sort().at(-1) || ''; month = day.slice(0, 7); }
   press(ms);
-  $('.oldest').hidden = view != 'facts';
+  // The facts have a header above the list. The other views have the same controls in the card.
+  const facts = view == 'facts';
+  $('main').className = view;
+  $('.title').hidden = !facts;
+  $('.head').hidden = facts;
   $('.project').hidden = $('.search').hidden = view == 'use';
-  $('.search input').placeholder = 'Search ' + (sums ? count([...sums.values()].reduce((a, b) => a + b, 0), 'message') : count(mine(facts).filter(f => !f.retired).length, 'fact'));
+  if (facts != !!$('.title .search')) {
+    $(facts ? '.title' : '.about')[facts ? 'prepend' : 'append']($('.project'));
+    $(facts ? '.title' : '.card').append($('.search'));
+  }
+  $('.search input').placeholder = facts ? 'Search the facts' : 'Search the sessions';
   if (key() == shown) mark(ms); else drawWell(ms);
+  $('.project select').value = project;
   if (words) view == 'facts' ? findFacts() : findMessages();
   else ({ facts: showFacts, sessions: open ? showSession : showDay, use: showUse })[view]();
 }
 
 function drawWell(fade) {
-  const well = $('.well'), inside = view == 'facts' ? topics() : view == 'use' ? columns() : day && calendar(byDay());
+  const well = $('.well'), inside = view == 'facts' ? names() : view == 'use' ? columns() : day && calendar(byDay());
   projects();
   well.hidden = !inside;
-  well.className = 'well ' + { facts: project ? 'topics' : 'topics wide', sessions: 'days', use: 'calls' }[view];
+  well.className = 'well ' + { facts: 'names', sessions: 'days', use: 'calls' }[view];
   well.innerHTML = '<i class="tile"></i>' + inside;
   const top = Math.max(1, ...[...$$('.bar-of')].map(b => +b.dataset.n));
   $$('.bar-of').forEach(b => { b.style.height = b.dataset.n / top * 46 + 'px'; });
   shown = key();
   boxes.tile = null;
   mark(0);
+  $('.names [aria-pressed=true]')?.scrollIntoView({ block: 'nearest' });
   stick();
   if (fade) appear(well);
 }
@@ -279,29 +269,116 @@ function lit(text, found) {
   return text.split(any).map((part, i) => i % 2 ? `<mark>${E(part)}</mark>` : E(part)).join('');
 }
 
-function factCard(f, found) {
-  const [first, ...rest] = f.name.split('/'), name = rest.length ? `<span>${E(first)}/</span>${E(rest.join('/'))}` : E(first);
-  const also = found?.some(w => !(f.name + ' ' + f.text).toLowerCase().includes(w)) ? `<p class="terms">Search words: ${lit(f.terms, found)}</p>` : '';
-  return `<article class="fact" data-project="${E(f.project)}" data-name="${E(f.name)}"><h3>${name}</h3><p>${lit(f.text, found)}</p>${also}<div class="more">
-    <span>${f.retired ? 'Retired' : 'Checked'} ${dated(f.checked)}</span>${project ? '' : `<span>${E(short(f.project))}</span>`}
-    ${f.rev > 1 ? `<button data-act="changes" aria-expanded="false">Show ${f.rev == 2 ? 'the change' : count(f.rev - 1, 'change')}</button>` : ''}</div></article>`;
+/* The first line of a fact is the fact. The other lines are the details. */
+function parts(text) {
+  const line = text.indexOf('\n'), end = line >= 0 ? line : text.length > 120 ? text.search(/(?<=[.!?]) /) : -1;
+  return end < 0 ? [text, ''] : [text.slice(0, end), text.slice(end + 1)];
 }
-const sorted = all => oldest ? [...all].sort((a, b) => a.checked < b.checked ? -1 : a.checked > b.checked ? 1 : 0) : all;
-const where = () => project ? 'this project' : 'the memory';
+const pretty = (text, found) => lit(text.replace(/(?<![\w/-])\d{4}-\d\d-\d\d(?![\w/-])/g, dated), found).replace(/`([^`]+)`/g, '<code>$1</code>');
+const has = (text, found) => found.every(w => text.toLowerCase().includes(w));
+const opened = new Set();
+/* The words of the search, or nothing. */
+const asked = () => words ? words.toLowerCase().split(/[^\p{L}\p{N}_.-]+/u).filter(Boolean) : undefined;
+const id = f => f.project + ' ' + f.name;
+
+function details(f, found) {
+  const lines = parts(f.text)[1].split('\n').filter(Boolean).map(l => `<p${/^Source:/.test(l) ? ' class="soft"' : ''}>${pretty(l, found)}</p>`).join('');
+  const also = found?.some(w => !has(f.name + ' ' + f.text, [w])) ? `<p class="soft">Search words: ${lit(f.terms, found)}</p>` : '';
+  return `<div class="details">${lines}${also}<div class="more"><span>${E(f.name)}</span><span>${f.retired ? 'Retired' : 'Checked'} ${dated(f.checked)}</span>
+    ${f.rev > 1 ? '<button data-act="changes" aria-expanded="false">History</button>' : ''}</div></div>`;
+}
+/* If a word of the search is not in the first line, shows the place where it is. */
+function where(f, found = []) {
+  const [first, rest] = parts(f.text), away = found.find(w => !has(first, [w]));
+  if (!away) return '';
+  const text = [...rest.split('\n'), f.name, `Search words: ${f.terms}`].find(l => has(l, [away])) || '';
+  const from = text.lastIndexOf(' ', Math.max(0, text.toLowerCase().indexOf(away) - 24)) + 1;
+  return `<span class="where">${from ? '… ' : ''}${pretty(text.slice(from), found)}</span>`;
+}
+function row(f, found) {
+  const line = parts(f.text)[0], open = opened.has(id(f)), note = oldest && !found ? `<small>${project ? '' : E(short(f.project)) + ', '}${dated(f.checked)}</small>` : '';
+  return `<div class="row${open ? ' open' : ''}" data-id="${E(id(f))}"><button class="line" data-act="open" aria-expanded="${open}"><span>${pretty(line, found)}${where(f, found)}</span>${note}</button>${open ? details(f, found) : ''}</div>`;
+}
+const rows = (all, found) => all.map(f => row(f, found)).join('');
+const panel = (title, inside) => `<section class="panel">${title && `<h2>${title}</h2>`}${inside}</section>`;
+const into = name => `<button data-act="into" data-value="${E(name)}">${E(short(name))}<svg viewBox="0 0 20 20"><path d="m8 5 5 5-5 5"/></svg></button>`;
+const titled = name => /^(ai|api|ci|cli|db|tui|ui)$/.test(name) ? name.toUpperCase() : E(name[0].toUpperCase() + name.slice(1).replace(/[-_.]/g, ' '));
+
+/* Puts the panels into columns, each one into the shortest column. */
+const columnsNow = () => Math.max(1, Math.min(3, Math.round(list.clientWidth / 480)));
+let columnsShown = 0;
+function board(panels, before = '', after = '') {
+  const to = goal;
+  goal = -1;
+  columnsShown = columnsNow();
+  fill(`${before}<div class="columns">${'<div></div>'.repeat(columnsShown)}</div>${after}`, 'panels');
+  const all = [...list.querySelector('.columns').children].map(el => ({ el, height: 0 }));
+  all[0].el.innerHTML = panels.join('');
+  const heights = [...all[0].el.children].map(el => [el, el.offsetHeight]);
+  for (const [el, height] of heights) {
+    const column = all.reduce((a, b) => b.height < a.height ? b : a);
+    column.el.append(el);
+    column.height += height;
+  }
+  if (to >= 0) scrollTo(0, to);
+}
+/* Facts without a common topic: one panel for each column. */
+function plain(all, title = '') {
+  const size = Math.ceil(all.length / columnsNow()), out = [];
+  for (let i = 0; i < all.length; i += size) out.push(panel(i ? '' : title, rows(all.slice(i, i + size))));
+  return out;
+}
+function topics(all, found) {
+  const groups = new Map();
+  for (const f of all) {
+    const name = f.name.split('/')[0];
+    groups.set(name, [...groups.get(name) || [], f]);
+  }
+  // Many topics have only one fact, and a panel for each of them is too much.
+  const single = [...groups].filter(([, some]) => some.length == 1), rest = single.flatMap(([, some]) => some);
+  if (rest.length > 1) single.forEach(([name]) => groups.delete(name));
+  const out = [...groups].sort((a, b) => b[1].length - a[1].length).map(([name, some]) => panel(titled(name), rows(some, found)));
+  return rest.length < 2 ? out : out.length ? [...out, panel('Other', rows(rest, found))] : found ? [panel('', rows(rest, found))] : plain(rest);
+}
+const byProject = (all, show) => sources().map(name => [name, all.filter(f => f.project == name)]).filter(x => x[1].length).map(([name, some]) => panel(into(name), show(some, name)));
 
 function showFacts() {
-  // A link can contain a topic that is now in the group "other".
-  const all = topic && grouped().get(topic) || mine(facts).filter(f => !f.retired && (!topic || f.name.split('/')[0] == topic));
-  head(all.length, E(label(topic)) || (all.length == 1 ? 'fact' : 'facts'));
-  fill(all.length ? sorted(all).map(f => factCard(f)).join('') : `<p class="note">There are no facts in ${where()} yet. Agents save them when they make a decision.</p>`);
+  const all = mine(facts).filter(f => !f.retired), retired = mine(facts).filter(f => f.retired);
+  if (!all.length && !retired.length) return fill(`<p class="note">There are no facts in ${project ? 'this project' : 'the memory'} yet. Agents save them when they make a decision.</p>`);
+  if (oldest) return board(plain([...all].sort((a, b) => a.checked < b.checked ? -1 : a.checked > b.checked ? 1 : 0)));
+  if (project) return board([...topics(all), ...retired.length ? [panel('Retired', rows(retired))] : []]);
+  const newest = some => [...some].sort((a, b) => a.checked > b.checked ? -1 : a.checked < b.checked ? 1 : 0);
+  board(byProject(all, (some, name) => rows(newest(some).slice(0, 5)) + (some.length > 5 ? `<button class="line all" data-act="into" data-value="${E(name)}">Show all facts</button>` : '')));
 }
 
 function findFacts() {
-  const found = words.toLowerCase().split(/[^\p{L}\p{N}_.-]+/u).filter(Boolean);
-  const all = mine(facts).filter(f => !f.retired && found.every(w => `${f.name} ${f.text} ${f.terms}`.toLowerCase().includes(w)));
-  head(all.length, all.length == 1 ? 'result' : 'results');
-  fill((all.length ? sorted(all).map(f => factCard(f, found)).join('') : '<p class="note">No fact contains all these words.</p>')
-    + '<p class="note"><button data-act="sessions">Search the old sessions for these words</button></p>');
+  const found = asked(), all = mine(facts).filter(f => !f.retired && has(`${f.name} ${f.text} ${f.terms}`, found));
+  board(project ? topics(all, found) : byProject(all, some => rows(some, found)),
+    `<p class="note" role="status">${all.length ? count(all.length, 'result') : 'No fact contains all these words.'}</p>`,
+    '<p class="note"><button data-act="sessions">Search the old sessions for these words</button></p>');
+}
+
+/* Changes the height of a part that opens or closes. */
+const grow = (el, from, to, done) => go(el, 200, e => {
+  el.style.height = (from + (to - from) * e).toFixed(0) + 'px';
+  el.style.opacity = (to ? e : 1 - e).toFixed(2);
+}, done);
+function toggle(line) {
+  const box = line.parentElement, old = box.querySelector('.details:not(.closing)'), f = facts.find(f => id(f) == box.dataset.id);
+  line.setAttribute('aria-expanded', !old);
+  (box.vary ??= {})['--o'] ??= { value: old ? 1 : 0, to: old ? 1 : 0 };
+  vary(box, '--o', old ? 0 : 1, 200);
+  if (old) {
+    opened.delete(box.dataset.id);
+    old.classList.add('closing');
+    grow(old, old.offsetHeight, 0, () => old.remove());
+  } else {
+    opened.add(box.dataset.id);
+    box.querySelectorAll('.closing').forEach(x => { live.delete(x); x.remove(); });
+    box.insertAdjacentHTML('beforeend', details(f, asked()));
+    const fresh = box.lastElementChild;
+    grow(fresh, 0, fresh.offsetHeight, () => { fresh.style.height = ''; });
+  }
 }
 
 function showDay() {
@@ -397,31 +474,26 @@ function difference(a, b) {
 }
 
 async function changes(button) {
-  const card = button.closest('.fact'), old = card.querySelector('.changes');
-  const size = (el, from, to, done) => go(el, 200, e => {
-    el.style.height = (from + (to - from) * e).toFixed(0) + 'px';
-    el.style.opacity = (to ? e : 1 - e).toFixed(2);
-  }, done);
-  button.name ||= button.textContent;
+  const card = button.closest('.row'), old = card.querySelector('.changes');
   if (old) {
     button.setAttribute('aria-expanded', false);
-    button.textContent = button.name;
-    size(old, old.offsetHeight, 0, () => old.remove());
+    button.textContent = 'History';
+    grow(old, old.offsetHeight, 0, () => old.remove());
     return;
   }
   if (button.disabled) return;
   button.disabled = true;
   try {
-    const all = await get('revisions', { project: card.dataset.project, name: card.dataset.name });
+    const [project, name] = card.dataset.id.split(' '), all = await get('revisions', { project, name });
     const html = all.map((r, i) => {
       const before = all[i + 1], word = !before ? 'Saved' : r.retired ? 'Retired' : before.retired ? 'Restored' : 'Changed';
       return `<div><h4>${word} ${dated(r.day)} from ${E(r.key)}</h4>${!before ? E(r.text) : before.text == r.text ? 'The text stayed the same.' : difference(before.text, r.text)}</div>`;
     }).join('');
-    card.insertAdjacentHTML('beforeend', `<div class="changes">${html}</div>`);
-    const fresh = card.lastElementChild;
-    size(fresh, 0, fresh.offsetHeight, () => { fresh.style.height = ''; });
+    card.querySelector('.details').insertAdjacentHTML('beforeend', `<div class="changes">${html}</div>`);
+    const fresh = card.querySelector('.changes');
+    grow(fresh, 0, fresh.offsetHeight, () => { fresh.style.height = ''; });
     button.setAttribute('aria-expanded', true);
-    button.textContent = 'Hide';
+    button.textContent = 'Hide history';
   } catch (e) { console.error(e); }
   button.disabled = false;
 }
@@ -430,33 +502,34 @@ async function changes(button) {
 history.scrollRestoration = 'manual';
 const wide = matchMedia('(min-width: 800px)');
 let visits = 0, back = 0;
-function route(moved) {
-  const [name, value = ''] = decodeURIComponent(location.hash.slice(1)).split('/');
+function route(moved, state) {
+  const [name, ...rest] = decodeURIComponent(location.hash.slice(1)).split('/'), value = rest[0] || '';
   const was = open;
   view = name == 'use' ? 'use' : name.startsWith('session') ? 'sessions' : 'facts';
   open = name == 'session' ? +value : 0;
-  if (view == 'facts') topic = value;
+  // `#facts/` is all projects. Without the `/`, the last project stays.
+  if (view == 'facts' && rest.length && (!value || facts.some(f => f.project == rest.join('/')))) keep(rest.join('/'));
   if (view == 'use') callDay = value;
   if (name == 'sessions' && value) { if (value != day) month = value.slice(0, 7); day = value; }
   if (open && !was) back = scrollY;
-  if (was && !open) goal = back; else if (moved && !open && wide.matches) goal = 0;
+  if (was && !open) goal = back; else if (view == 'facts') goal = moved ? 0 : state?.y ?? -1; else if (moved && !open && wide.matches) goal = 0;
   draw();
 }
 function visit(to, replace) {
+  if (!replace) { history.replaceState({ y: scrollY }, ''); visits++; }
   history[replace ? 'replaceState' : 'pushState'](null, '', '#' + to);
-  if (!replace) visits++;
   route(true);
 }
 /* A link to a session also comes here. */
-addEventListener('popstate', () => { if (!open && location.hash.startsWith('#session/')) visits++; route(); });
+addEventListener('popstate', e => { if (!open && location.hash.startsWith('#session/')) visits++; route(false, e.state); });
 
-function clear() { words = $('.search input').value = ''; }
+function clear() { if (words) opened.clear(); words = $('.search input').value = ''; }
 
 $('.views').onclick = e => {
   const to = e.target.dataset.view;
   if (!to) return;
   if (to == 'use') clear();
-  visit(to == 'facts' ? 'facts/' + topic : to == 'use' ? 'use' : 'sessions/' + day);
+  visit(to == 'facts' ? 'facts/' + project : to == 'use' ? 'use' : 'sessions/' + day);
 };
 $('.well').onclick = e => {
   const step = e.target.closest('[data-step]'), b = e.target.closest('.cell');
@@ -468,14 +541,11 @@ $('.well').onclick = e => {
     if (last) { clear(); visit('sessions/' + last, !open); } else drawWell(true);
     const next = $(`[data-step="${step.dataset.step}"]`);
     (next.disabled ? $('[data-step]:not([disabled])') : next)?.focus({ preventScroll: true });
-  } else if (e.target.closest('.up')) {
-    clear();
-    choose('');
   } else if (b && !b.disabled) {
     clear();
     const value = b.dataset.value;
-    if (view == 'facts' && !project && value && value != RETIRED) choose(value);
-    else visit(view == 'facts' ? 'facts/' + value : view == 'use' ? (value == callDay ? 'use' : 'use/' + value) : 'sessions/' + value, true);
+    if (view == 'facts') choose(value);
+    else visit(view == 'use' ? (value == callDay ? 'use' : 'use/' + value) : 'sessions/' + value, true);
   }
 };
 $('.oldest').onclick = e => {
@@ -484,11 +554,15 @@ $('.oldest').onclick = e => {
   vary(e.currentTarget, '--p', oldest ? 1 : 0, 120);
   words ? findFacts() : showFacts();
 };
-function choose(name) {
+function keep(name) {
+  if (name != project) opened.clear();
   project = name;
   try { localStorage.project = project; } catch { /* The choice then stays only for this visit. */ }
-  topic = '';
-  if (open || view == 'facts') visit(view == 'facts' ? 'facts/' : 'sessions/' + day, true); else draw();
+}
+function choose(name) {
+  if (view == 'facts') { if (name != project) visit('facts/' + name); else draw(); return; }
+  keep(name);
+  if (open) visit('sessions/' + day, true); else draw();
 }
 $('.project select').onchange = e => choose(e.target.value);
 let typed;
@@ -503,6 +577,8 @@ list.onclick = async e => {
   const b = e.target.closest('[data-act]');
   if (!b) return;
   const act = b.dataset.act;
+  if (act == 'open') toggle(b);
+  if (act == 'into') { clear(); choose(b.dataset.value); }
   if (act == 'changes') changes(b);
   if (act == 'reload') location.reload();
   if (act == 'sessions') visit('sessions/' + day);
@@ -519,7 +595,7 @@ list.onclick = async e => {
 };
 
 /* A fast tap also shows the complete press. */
-const button = e => e.target.closest?.('.key, .cell, .more button, .more a');
+const button = e => e.target.closest?.('.key, .cell, .line, .panel h2 button, .more button, .more a');
 let down, since;
 addEventListener('pointerdown', e => { down = button(e); since = performance.now(); if (!down?.disabled) vary(down, '--p', 1, 70); });
 for (const type of ['pointerup', 'pointercancel']) addEventListener(type, () => {
@@ -536,6 +612,7 @@ function stick() {
   document.documentElement.style.setProperty('--stick', Math.min(edge, innerHeight - card.offsetHeight - edge) + 'px');
 }
 new ResizeObserver(() => { stick(); if (shown) { press(0); mark(0); } }).observe($('.card'));
+new ResizeObserver(() => { if (list.matches('.panels') && columnsNow() != columnsShown) words ? findFacts() : showFacts(); }).observe(list);
 addEventListener('resize', stick);
 
 async function load() {
@@ -547,7 +624,11 @@ async function load() {
   stamp++;
   return true;
 }
-load().then(() => document.fonts.load('300 96px Jost')).catch(e => { if (!stamp) throw e; }).then(() => route(), e => {
+load().then(() => document.fonts.load('300 96px Jost')).catch(e => { if (!stamp) throw e; }).then(() => {
+  // The first entry must also name its project, so that the back button comes back to it.
+  if (!location.hash) history.replaceState(null, '', '#facts/' + project);
+  route();
+}, e => {
   console.error(e);
   fill('<p class="note">The server did not give an answer. <button data-act="reload">Load the page again</button></p>');
 });
