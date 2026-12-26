@@ -316,10 +316,17 @@ fn an_import_can_run_again_and_history_finds_it() {
     assert!(first.contains("3 new") && first.contains("1 with secrets"), "{first}");
     assert!(ok(run(&["import"], s.home.path(), "")).contains(" 0 new"));
 
+    // A joined word is a phrase, and not two separate words.
+    s.ok("import", json!({"messages": [{"project": "me/app", "harness": "codex", "session": "x", "role": "user", "at": "",
+        "text": "The oai-mem tag of an agent"}, {"project": "me/app", "harness": "codex", "session": "x", "role": "user", "at": "",
+        "text": "Stop agent-mem"}]}));
+    let phrase = s.ok("history", json!({"query": "agent-mem"}));
+    assert!(phrase.contains("Stop agent-mem") && !phrase.contains("oai-mem"), "{phrase}");
+
     let found = s.ok("history", json!({"query": "remove embedding"}));
     assert!(found.contains("local/app") && found.contains("old memory"), "{found}");
     let id: i64 = found.lines().nth(1).unwrap().split(' ').nth(1).unwrap().parse().unwrap();
     assert!(s.ok("history", json!({"id": id})).contains("Why no vectors?"));
     assert!(!s.ok("history", json!({"query": "token"})).contains("abcd1234"));
-    assert!(s.ok("status", json!({})).contains("3 old messages"));
+    assert!(s.ok("status", json!({})).contains("5 old messages"));
 }

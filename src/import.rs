@@ -7,6 +7,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail};
 use memchr::memmem;
+use regex::Regex;
 use serde::Deserialize;
 use std::{
     borrow::Cow,
@@ -15,7 +16,7 @@ use std::{
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
     sync::{
-        Mutex,
+        LazyLock, Mutex,
         atomic::{AtomicUsize, Ordering::Relaxed},
     },
     thread,
@@ -116,6 +117,12 @@ const INJECTED: &[&str] = &[
     "Caveat: The messages below",
 ];
 
+/// Blocks that a harness puts inside a message.
+static INSIDE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?s)<oai-mem-citation>.*?(?:</oai-mem-citation>|\z)|<system-reminder>.*?(?:</system-reminder>|\z)")
+        .expect("the block pattern is valid")
+});
+
 impl Content {
     fn text(self) -> String {
         let blocks = match self {
@@ -128,7 +135,7 @@ impl Content {
         };
         let kept: Vec<&str> =
             blocks.iter().map(|b| b.trim()).filter(|b| !b.is_empty() && !INJECTED.iter().any(|i| b.starts_with(i))).collect();
-        kept.join("\n")
+        INSIDE.replace_all(&kept.join("\n"), "").trim().to_owned()
     }
 }
 
@@ -437,7 +444,7 @@ mod tests {
 {"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions for x"},{"type":"input_text","text":"Fix the message"}]}}
 {"type":"response_item","payload":{"type":"function_call_output","output":"\"message\""}}
 {"type":"event_msg","payload":{"type":"agent_message","message":"Fixed"}}
-{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Fixed"}]}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Fixed\n<oai-mem-citation>\nx\n</oai-mem-citation>"}]}}
 "##,
         );
         let seen: Vec<_> = codex.iter().map(|m| (m.project.as_str(), m.session.as_str(), m.text.as_str())).collect();

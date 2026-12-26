@@ -114,18 +114,18 @@ const COMMON: &str = " a about after again all also am an and any are as at be b
     of ok on one only or other our out please see should so some still sure than that the them then there these they this to \
     too up us use very want was we were what when where which who why will with work would yes you your ";
 
-/// Unique words in lower case, without common words.
+/// Unique words in lower case, without common words. A joined word such as `agent-mem` stays one phrase.
 fn words(text: &str) -> Vec<String> {
     let mut seen = HashSet::new();
-    text.split(|c: char| !c.is_alphanumeric())
-        .map(str::to_lowercase)
+    text.split(|c: char| !c.is_alphanumeric() && !"-_.".contains(c))
+        .map(|w| w.trim_matches(['-', '_', '.']).to_lowercase())
         .filter(|w| w.len() > 1 && !COMMON.contains(&format!(" {w} ")))
         .filter(|w| seen.insert(w.clone()))
         .take(40)
         .collect()
 }
 
-/// The words contain only letters and digits, so quotes are sufficient for FTS5.
+/// The words contain only letters, digits and `-_.`, so quotes are sufficient for FTS5.
 fn matcher(words: &[String], join: &str) -> String {
     words.iter().map(|w| format!("\"{w}\"")).collect::<Vec<_>>().join(join)
 }
