@@ -52,14 +52,14 @@ Old agent sessions are imported one time. They go into the same SQLite file, but
 
 ### Hooks
 
-**The trial starts with MCP only, and the hooks are off.** This shows how often agents use the memory without help. The program contains the hooks, so they can be turned on later.
+**The trial started with MCP only, and the hooks were off.** On the second day, agents in seven other sessions searched nine times and saved nothing. Thus the hooks are now on for Claude Code and Codex, and the MCP instructions tell each agent to save.
 
 A hook reads the memory without a decision by the agent.
 
 - At the start of a session, the hook adds the fact names of the project, within a byte limit, and one line about `history`.
 - Before each prompt, the hook searches the facts and adds a maximum of three. A score decides if a fact matches: rare words count more than common words, words in the name or the search terms count double, and a long prompt needs more shared words. The old messages show how rare a word is. The hook does not repeat a fact in the same session, and it does not search history.
 - If the server does not answer in one second, the hook adds nothing and the agent continues.
-- A hook cannot decide what is a fact. The agent still saves facts with `put`. The text from the session hook tells it to do that.
+- A hook cannot decide what is a fact. The agent still saves facts with `put`. The MCP instructions and the text from the session hook tell it to do that.
 
 A hook receives a folder path, not the Git remote. A small local command, `factkeep hook`, finds the project and calls the server.
 
@@ -139,13 +139,13 @@ The components are the official Rust MCP SDK (`rmcp`), Tokio, Axum and `rusqlite
 
 - Hooks in Codex, because the user must trust them first
 - MCP and hooks in the other harnesses
-- The value of facts that an agent makes from history. A trial of two weeks, with MCP only, counts reads and writes with `factkeep status`.
+- The value of facts that an agent makes from history. A trial of two weeks counts reads and writes with `factkeep status`.
 
 Later: hooks for the other harnesses, and imports if they contain useful sessions.
 
 ## Main risk
 
-Agents can ignore the memory. Speed and storage do not correct that. Hooks can decrease this risk for reading, but not for writing. The first trial does not use them. The trial shows how often agents read, write and find a useful fact.
+Agents can ignore the memory. Speed and storage do not correct that. Hooks can decrease this risk for reading. For writing, only the instructions can help, and an agent can ignore them. The trial shows how often agents read, write and find a useful fact.
 
 ## Evidence
 
