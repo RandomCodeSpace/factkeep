@@ -94,7 +94,7 @@ impl Memory {
 
 #[tool_handler(
     name = "factkeep",
-    instructions = "Shared memory of all agents of this user. Search with find before you decide something that could be decided already. Project is owner/repo from `git remote get-url origin`."
+    instructions = "Shared memory of all agents of this user. Search with find before you decide something that could be decided already. Before you finish, save new decisions, reasons and preferences with put, and correct or retire each fact that your work made wrong, for example the facts of a deleted project. Project is owner/repo from `git remote get-url origin`."
 )]
 impl ServerHandler for Memory {}
 

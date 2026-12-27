@@ -326,7 +326,8 @@ fn mcp_works_over_http_and_standard_input() {
         {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}});
     let call = |id: i64, name: &str, args: Value| json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": name, "arguments": args}});
     let url = format!("{}/mcp", s.server.url);
-    assert!(post(&url, &s.key, &start).1.contains("Shared memory"));
+    let about = post(&url, &s.key, &start).1;
+    assert!(about.contains("Search with find") && about.contains("save new decisions"), "{about}");
     let (_, tools) = post(&url, &s.key, &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
     let tools: Value = serde_json::from_str(&tools).unwrap();
     let mut names: Vec<_> = tools["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
